@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <LangVersion>10.0</LangVersion>
+    <AssemblyTitle>BveDevBridge</AssemblyTitle>
+    <Description>Local production-only BVE control bridge</Description>
+    <Version>0.6.1</Version>
+    <!-- Mackoy.IInputDevice.dll and SlimDX.dll ship with BVE itself; they are referenced, never copied or redistributed. -->
+    <BveDir Condition="'$(BveDir)' == ''">C:\Program Files\mackoy\BveTs6</BveDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BveEx.PluginHost" Version="2.1.0" ExcludeAssets="runtime" />
+    <!-- Shipped with BveEX (identical binary in BveEx\2.0); only compile against it. -->
+    <PackageReference Include="ObjectiveHarmonyPatch" Version="1.1.0" ExcludeAssets="runtime" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="Mackoy.IInputDevice">
+      <HintPath>$(BveDir)\Mackoy.IInputDevice.DLL</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SlimDX">
+      <HintPath>$(BveDir)\SlimDX.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

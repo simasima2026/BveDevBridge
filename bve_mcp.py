@@ -1,0 +1,1219 @@
+#!/usr/bin/env python3
+"""BveDevBridge MCP server (stdio). Standard library only.
+
+Exposes the BveEX bridge (127.0.0.1:10493/UDP) as MCP tools so an AI client
+can read, move, view and reload BVE directly. All traffic stays on loopback.
+stdout carries only JSON-RPC messages; diagnostics go to stderr.
+"""
+import base64
+import glob
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bve_cli  # noqa: E402
+
+SERVER_INFO = {'name': 'bve-dev-bridge', 'version': '0.6.3'}
+# Remote MCP calls are cut off at about 60 s, so no single tool call may wait longer than this.
+WAIT_CAP_S = 40.0
+PENDING_COMPARE = {'before': None}
+# Policy for the load of a BVE we started ourselves (BVE's command-line load knows no policy).
+LAUNCH_LOAD = {'path': None, 'policy': None}
+AUTO_DECISION = {}
+DEFAULT_PROTOCOL = '2025-06-18'
+CALL_TIMEOUT = 3.0
+VIEWS_FILE = os.environ.get('BVE_DEV_BRIDGE_VIEWS') or os.path.join(
+    os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'BveDevBridge', 'views.json')
+BVE_EXE = os.environ.get('BVE_EXE', r'C:\Program Files\mackoy\BveTs6\BveTs.exe')
+BVEEX_DIR = os.environ.get('BVEEX_DIR', r'C:\Users\Public\Documents\BveEx')
+BASELINE_FILE = os.path.join(os.path.dirname(VIEWS_FILE), 'load_baselines.json')
+
+NOTE = ('Works while running or paused once a scenario is loaded. Pass owner (your chat/task name) once you have '
+        'called bve_claim; while someone else holds the lease, moving/reloading calls fail with code LOCKED. '
+        'On failure the result has a stable "code" (TIMEOUT, CONNECTION, NO_SCENARIO, LOCKED, OUT_OF_RANGE, '
+        'NOT_FOUND, AMBIGUOUS, BAD_REQUEST, LOAD_ERRORS_PENDING, ...). TIMEOUT means the execution state is '
+        'unknown: call bve_status before retrying.')
+
+OWNER = {'type': 'string', 'description': 'Your chat/task name; required for moving calls while a lease is held'}
+
+EMPTY = {'type': 'object', 'properties': {'owner': {'type': 'string', 'description': 'Your chat/task name'}}, 'additionalProperties': False}
+
+
+def obj(props, required=()):
+    props = dict(props)
+    props.setdefault('owner', OWNER)
+    return {'type': 'object', 'properties': props, 'required': list(required), 'additionalProperties': False}
+
+
+TOOLS = [
+    {'name': 'bve_ping', 'inputSchema': EMPTY,
+     'description': 'Check that BVE with the BveDevBridge extension is reachable; also reports whether a scenario is '
+                    'loaded (scenario), the frame counter and whether draw hooks are available. ' + NOTE},
+    {'name': 'bve_status', 'inputSchema': EMPTY,
+     'description': 'Read the own train state: distance_m (absolute map distance [m]), speed_kmh, limit_m, paused, '
+                    'time_ms (game clock), frame (rendered frame counter), camera offset. ' + NOTE},
+    {'name': 'bve_goto',
+     'inputSchema': obj({
+         'distance_m': {'type': 'number', 'description': 'Absolute map distance [m]'},
+         'delta_m': {'type': 'number', 'description': 'Relative move from the current position [m]'},
+         'station': {'type': ['string', 'integer'],
+                     'description': 'Station display name (exact, else unique substring) or index from bve_stations'},
+         'offset_m': {'type': 'number', 'description': 'With station: offset from the stop position [m]'},
+         'keep_speed': {'type': 'boolean', 'default': False},
+         'wait_render': {'type': 'boolean', 'default': True,
+                         'description': 'Wait until 2 frames have been drawn after the move (rendered=true)'},
+     }),
+     'description': 'Teleport the own train. Give exactly one of distance_m, delta_m, station. Sets speed 0 unless '
+                    'keep_speed (no brakes are applied; pause first to keep the view still). Returns the read-back '
+                    'position and rendered=true once new frames were drawn, so a following screenshot shows the new '
+                    'place. ' + NOTE},
+    {'name': 'bve_speed', 'inputSchema': obj({'speed_kmh': {'type': 'number'}}, ['speed_kmh']),
+     'description': 'Set the own train speed in km/h (|v| <= 500, 0 to stop). ' + NOTE},
+    {'name': 'bve_pause', 'inputSchema': obj({'paused': {'type': 'boolean'}}, ['paused']),
+     'description': 'Pause (true) or resume (false), same as the Pause key. Idempotent. ' + NOTE},
+    {'name': 'bve_screenshot',
+     'inputSchema': obj({
+         'max_width': {'type': 'integer', 'default': 1280, 'description': 'Downscale to this width (0 = full size)'},
+         'format': {'type': 'string', 'enum': ['jpg', 'png'], 'default': 'jpg'},
+         'labels': {'type': 'boolean', 'default': False,
+                    'description': 'Write Structure[].Put keys next to the structures on the image (image only; BVE '
+                                   'and map files are untouched). The result lists n/key/location for each label.'},
+         'label_range_m': {'type': 'number', 'default': 250, 'description': 'Label structures within this distance'},
+         'label_filter': {'type': 'string', 'description': 'Only keys containing this text (e.g. CLP1, No455)'},
+         'max_labels': {'type': 'integer', 'default': 80},
+     }),
+     'description': 'Capture the BVE frame directly from the Direct3D back buffer (no window or screen capture, '
+                    'works when BVE is covered or paused) and return it as an image. Includes the cab panel and '
+                    'BVE overlays exactly as rendered. ' + NOTE},
+    {'name': 'bve_camera',
+     'inputSchema': obj({
+         'x_m': {'type': 'number', 'description': 'Right [m]'},
+         'y_m': {'type': 'number', 'description': 'Up [m]'},
+         'z_m': {'type': 'number', 'description': 'Forward [m]'},
+         'yaw_deg': {'type': 'number', 'description': 'Turn right (+) / left (-)'},
+         'pitch_deg': {'type': 'number', 'description': 'Look down (+) / up (-), within ±90'},
+         'zoom': {'type': 'number', 'default': 1, 'description': '3D magnification 0.25-50 (panel is not zoomed)'},
+         'reset': {'type': 'boolean', 'description': 'Back to the normal cab view'},
+     }),
+     'description': 'Free camera for inspecting structures: offset the 3D view from the current cab view (relative '
+                    'to the train). Only the 3D scene moves; the cab panel overlay stays. Structures are drawn only '
+                    'within BVE\'s draw range around the train, so combine with bve_goto for distant places. Kept across '
+                    'bve_reload (reset when another scenario is opened). For a view without the cab panel use '
+                    'bve_fcam. ' + NOTE},
+    {'name': 'bve_fcam',
+     'inputSchema': obj({
+         'distance_m': {'type': 'number', 'description': 'Camera position on the own track [m]'},
+         'delta_m': {'type': 'number', 'description': 'Move the free camera along the track from its current distance'},
+         'station': {'type': ['string', 'integer'], 'description': 'Place at a station stop position (name or index)'},
+         'offset_m': {'type': 'number', 'description': 'With station: offset along the track [m]'},
+         'x_m': {'type': 'number', 'description': 'Right of the rail [m] (default 0, kept from the last call)'},
+         'y_m': {'type': 'number', 'description': 'Above the rail [m] (default 3, kept from the last call)'},
+         'track': {'type': 'string', 'description': 'Other-track key: x_m/y_m are measured from that track'},
+         'yaw_deg': {'type': 'number', 'description': 'Heading relative to the track: 0 forward, 90 right, 180 back'},
+         'pitch_deg': {'type': 'number', 'description': 'Look down (+) / up (-), within ±90'},
+         'zoom': {'type': 'number', 'description': 'Magnification 0.25-50 (1 = normal field of view)'},
+         'hide_panel': {'type': 'boolean', 'default': True},
+         'hide_overlays': {'type': 'boolean', 'default': True, 'description': 'Hide timetable/frame-rate overlays'},
+         'move_train': {'type': 'boolean', 'default': True,
+                        'description': 'Move the train behind the camera when the camera is outside the drawn range'},
+         'wait_render': {'type': 'boolean', 'default': True},
+         'reset': {'type': 'boolean', 'description': 'Back to the normal cab view'},
+     }),
+     'description': 'Free camera without the cab panel: placed by track distance (or station) with x/y from the rail '
+                    'or from another track, heading relative to the track, and zoom. Omitted values are kept from '
+                    'the previous bve_fcam call, so you can step along with delta_m. BVE only builds structures '
+                    'around the train, so by default the train is moved behind the camera when needed '
+                    '(train_moved in the result). Kept across bve_reload for before/after comparison. ' + NOTE},
+    {'name': 'bve_reload',
+     'inputSchema': obj({
+         'keep_position': {'type': 'boolean', 'default': True,
+                           'description': 'Return to the current distance after loading'},
+         'structures': {'type': 'boolean', 'default': True,
+                        'description': 'false = map-only reload: re-read map/syntax files but keep the structure '
+                                       'models already in memory (much less memory, avoids OOM; edited .x files and '
+                                       'newly added structure keys are not picked up)'},
+         'wait_s': {'type': 'number', 'default': 35, 'description': 'How long to wait for loading (max 40 s; then call bve_wait_ready again)'},
+         'compare': {'type': 'boolean', 'default': False,
+                     'description': 'Capture the current view before and after the reload and return a difference '
+                                    'image (changed pixels in red) with before/after paths'},
+         'auto_continue': {'type': 'string', 'enum': ['never', 'known', 'always'], 'default': 'known',
+                           'description': 'Answer BVE\'s load-error dialog: known = press 続行 only if every error '
+                                          'already occurred in the last accepted load of this scenario; otherwise '
+                                          'the dialog stays and the result has code LOAD_ERRORS_PENDING with the '
+                                          'new errors (then use bve_load_dialog)'},
+     }),
+     'description': 'Reload the scenario (same as BVE\'s reload key) to pick up edited map/structure files, then '
+                    'optionally go back to the same distance. The camera / free camera is kept. Loading can take minutes and BVE may show an error '
+                    'dialog that a person must dismiss; if ready=false, call bve_wait_ready. ' + NOTE},
+    {'name': 'bve_wait_ready',
+     'inputSchema': obj({'timeout_s': {'type': 'number', 'default': 35, 'description': 'max 40 s; call again while NOT_READY_YET'}}),
+     'description': 'Wait until a scenario is loaded and running (after bve_reload or a manual load). ' + NOTE},
+    {'name': 'bve_stations', 'inputSchema': EMPTY,
+     'description': 'List stations: index, display name, stop position location_m, pass, terminal. ' + NOTE},
+    {'name': 'bve_track',
+     'inputSchema': obj({
+         'distance_m': {'type': 'number', 'description': 'Default: current position'},
+         'other_range_m': {'type': 'number', 'default': 100, 'description': 'Report other tracks within this |x|'},
+         'max_tracks': {'type': 'integer', 'default': 40, 'description': 'Nearest N other tracks (tracks lying exactly on the own track are listed by key only)'},
+     }),
+     'description': 'Own-track geometry at a distance: curve (curvature, radius_m; signed, BVE convention) and the '
+                    'next curve point, gradient_permille, direction_deg, position relative to the train, and other '
+                    'tracks (key, x_m, y_m) within range. ' + NOTE},
+    {'name': 'bve_structures',
+     'inputSchema': obj({
+         'from_m': {'type': 'number', 'description': 'Default: current - 25'},
+         'to_m': {'type': 'number', 'description': 'Default: current + 200 (range max 5000 m)'},
+         'limit': {'type': 'integer', 'default': 200, 'description': '1-1000 per list'},
+     }),
+     'description': 'Structures placed in a distance range: Structure[].Put entries (key, location_m, track, x/y/z, '
+                    'yaw_deg, span_m) and Repeater begin/end entries active in the range (repeater, models, '
+                    'interval_m). Read from the loaded map, so it reflects the last load. ' + NOTE},
+    {'name': 'bve_claim',
+     'inputSchema': obj({'owner': {'type': 'string', 'description': 'Your chat/task name (1-80 chars)'},
+                         'ttl_s': {'type': 'number', 'default': 900, 'description': 'Lease length 30-14400 s; '
+                                   'renewed by each moving call'},
+                         'force': {'type': 'boolean', 'default': False,
+                                   'description': 'Take over another owner\'s lease (only when that work has stopped)'}},
+                        ['owner']),
+     'description': 'Reserve BVE for your work so other chats/agents cannot move, pause or reload it underneath you. '
+                    'Call at the start of a BVE session and pass the same owner on later calls; release when done. '
+                    'Reading tools (status, screenshot, track, structures, ...) stay open to everyone. ' + NOTE},
+    {'name': 'bve_release',
+     'inputSchema': obj({'owner': {'type': 'string'}, 'force': {'type': 'boolean', 'default': False}}, ['owner']),
+     'description': 'Release your lease on BVE. ' + NOTE},
+    {'name': 'bve_load_errors',
+     'inputSchema': obj({'limit': {'type': 'integer', 'default': 200}}),
+     'description': 'Errors from BVE\'s current/last scenario load (text, file, line), which of them are new '
+                    'compared with the last accepted load of the same scenario, and whether the error dialog is open. '
+                    'Works during loading. ' + NOTE},
+    {'name': 'bve_load_dialog',
+     'inputSchema': obj({'action': {'type': 'string', 'enum': ['continue', 'abort']}}, ['action']),
+     'description': 'Answer BVE\'s open load-error dialog: continue (続行; the errors become the accepted baseline) '
+                    'or abort (中止). Decide from bve_load_errors first. ' + NOTE},
+    {'name': 'bve_load_policy',
+     'inputSchema': obj({'policy': {'type': 'string', 'enum': ['never', 'known', 'always']}}, ['policy']),
+     'description': 'Default answer for load-error dialogs of loads not started by bve_reload (e.g. a person opens a '
+                    'scenario). Default never. ' + NOTE},
+    {'name': 'bve_memory', 'inputSchema': EMPTY,
+     'description': 'BVE process memory (private, virtual, 32-bit address headroom, risk low/medium/high) and the '
+                    'last scenario loads with duration, error count and memory before/after - to decide when to '
+                    'restart BVE instead of reloading into an out-of-memory crash. Works during loading. ' + NOTE},
+    {'name': 'bve_survey',
+     'inputSchema': obj({
+         'from_m': {'type': 'number'}, 'to_m': {'type': 'number'},
+         'step_m': {'type': 'number', 'default': 50},
+         'distances': {'type': 'array', 'items': {'type': 'number'}, 'description': 'Explicit list instead of from/to/step'},
+         'x_m': {'type': 'number', 'description': 'Free-camera x from the rail (default 0)'},
+         'y_m': {'type': 'number', 'description': 'Height above the rail (default 3)'},
+         'track': {'type': 'string'}, 'yaw_deg': {'type': 'number'}, 'pitch_deg': {'type': 'number'},
+         'zoom': {'type': 'number'},
+         'labels': {'type': 'boolean', 'default': False},
+         'label_filter': {'type': 'string'}, 'label_range_m': {'type': 'number'},
+         'tile_width': {'type': 'integer', 'default': 400}, 'columns': {'type': 'integer', 'default': 4},
+     }),
+     'description': 'Walk the free camera (no cab panel) along a range and return ONE contact-sheet image with a '
+                    'tile per position (caption = distance) plus the paths of the full shots. Up to 40 positions. '
+                    'Use for patrol QA instead of many goto+screenshot calls; the free camera stays at the last '
+                    'position afterwards. ' + NOTE},
+    {'name': 'bve_scenarios',
+     'inputSchema': obj({
+         'directory': {'type': 'string', 'description': 'Folder to scan (default: the folder of the scenario BVE has '
+                                                        'open or opened last)'},
+         'filter': {'type': 'string', 'description': 'Only scenarios whose file name or title contains this text'},
+         'depth': {'type': 'integer', 'default': 2, 'description': 'Sub-folder depth to scan (0-3)'},
+     }),
+     'description': 'List BVE scenario files (path, title, route title, vehicle title, author) in a folder, read '
+                    'directly from the files on this PC. Use with bve_open_scenario. ' + NOTE},
+    {'name': 'bve_close',
+     'inputSchema': obj({
+         'force': {'type': 'boolean', 'default': False,
+                   'description': 'End BVE even if it does not close normally (e.g. stuck at a dialog) or another '
+                                  'owner holds the lease'},
+         'wait_s': {'type': 'number', 'default': 20, 'description': 'How long to wait for BVE to exit (max 40 s)'},
+     }),
+     'description': 'Close BVE (the same as closing its window). Respects the lease: fails with LOCKED while another '
+                    'owner holds it unless force=true. With force=true BVE is ended if it has not exited after '
+                    'wait_s. Reopen with bve_open_scenario (it starts BVE). Use to free memory before a full reload '
+                    'or to install a new bridge DLL.'},
+    {'name': 'bve_install_dll',
+     'inputSchema': obj({
+         'version': {'type': 'string', 'description': 'Version folder to install, e.g. 0.6.1 (BveDevBridgeCli\\pending_<version>)'},
+     }, ['version']),
+     'description': 'Install a staged BveDevBridge.dll into BveEX\\2.0\\Extensions while BVE is closed. Only the file '
+                    'BveDevBridgeCli\\pending_<version>\\BveDevBridge.dll is accepted; the installed DLL is backed up '
+                    'first. Close BVE with bve_close before, start it with bve_open_scenario after.'},
+    {'name': 'bve_open_scenario',
+     'inputSchema': obj({
+         'path': {'type': 'string', 'description': 'Absolute path of the scenario .txt'},
+         'auto_continue': {'type': 'string', 'enum': ['never', 'known', 'always'], 'default': 'known',
+                           'description': 'How to answer the load-error dialog (see bve_reload)'},
+         'launch': {'type': 'boolean', 'default': True,
+                    'description': 'Start BVE with this scenario if BVE is not running'},
+         'wait_s': {'type': 'number', 'default': 35, 'description': 'How long to wait for loading (max 40 s; then call bve_wait_ready again)'},
+     }, ['path']),
+     'description': 'Open a scenario without touching the BVE window: in a running BVE (closes the current scenario, '
+                    'like choosing it in the scenario dialog) or by starting BveTs.exe with the scenario as its '
+                    'argument. Then waits like bve_reload: ready=true, LOAD_ERRORS_PENDING (decide with '
+                    'bve_load_dialog) or NOT_READY_YET (call bve_wait_ready). The free camera is reset for a different '
+                    'scenario. ' + NOTE},
+    {'name': 'bve_diff',
+     'inputSchema': obj({'before': {'type': 'string', 'description': 'Path of the earlier screenshot'},
+                         'after': {'type': 'string', 'description': 'Path of the later screenshot (same size)'},
+                         'threshold': {'type': 'integer', 'default': 24, 'description': 'Per-channel difference 1-255'}},
+                        ['before', 'after']),
+     'description': 'Compare two screenshots of the same view (paths from bve_screenshot/bve_survey) and return a '
+                    'difference image: unchanged pixels dimmed, changed pixels red, yellow box around all changes, '
+                    'plus changed percent and 32-px cells. bve_reload(compare=true) does this automatically. ' + NOTE},
+    {'name': 'bve_view_save',
+     'inputSchema': obj({'name': {'type': 'string'}, 'note': {'type': 'string'}}, ['name']),
+     'description': 'Save the current view (free camera or cab offset, zoom, train distance, scenario) under a name, '
+                    'in a file on this PC shared by all chats, so the same framing can be reused for before/after '
+                    'and in later sessions. ' + NOTE},
+    {'name': 'bve_view_load', 'inputSchema': obj({'name': {'type': 'string'}}, ['name']),
+     'description': 'Restore a saved view (moves the train/free camera exactly as saved). Warns if the saved '
+                    'scenario differs from the open one. ' + NOTE},
+    {'name': 'bve_view_list', 'inputSchema': obj({'filter': {'type': 'string'}}),
+     'description': 'List saved views. ' + NOTE},
+    {'name': 'bve_view_delete', 'inputSchema': obj({'name': {'type': 'string'}}, ['name']),
+     'description': 'Delete a saved view. ' + NOTE},
+    {'name': 'bve_time',
+     'inputSchema': obj({'time': {'type': 'string', 'description': 'HH:MM or HH:MM:SS'},
+                         'time_ms': {'type': 'number'}, 'delta_s': {'type': 'number'}}),
+     'description': 'Set BVE\'s game clock (affects timetable, other trains and time-dependent behaviour). BVE has no '
+                    'automatic day/night lighting; use bve_light to preview night or dusk. ' + NOTE},
+    {'name': 'bve_light',
+     'inputSchema': obj({
+         'preset': {'type': 'string', 'enum': ['map', 'night', 'dusk', 'overcast', 'bright'],
+                    'description': 'map = the map\'s own Light.* values'},
+         'ambient': {'type': 'array', 'items': {'type': 'integer'}, 'description': '[r, g, b] 0-255'},
+         'diffuse': {'type': 'array', 'items': {'type': 'integer'}, 'description': '[r, g, b] 0-255'},
+         'reset': {'type': 'boolean'},
+     }),
+     'description': 'Temporarily override the map light (ambient and directional colour) to preview night / dusk '
+                    'variants and lit windows. Without arguments returns the current and the map values. Restored by '
+                    'reset/preset=map; a reload or another scenario returns to the map values. ' + NOTE},
+    {'name': 'bve_draw_range',
+     'inputSchema': obj({'front_m': {'type': 'number'}, 'back_m': {'type': 'number'}, 'reset': {'type': 'boolean'}}),
+     'description': 'Temporarily build structure blocks further from the train (front_m ahead, back_m behind), e.g. '
+                    'when the free camera looks backwards. Capped at BVE\'s draw distance, which also stays the far '
+                    'clipping plane. Costs frame rate while active; reset when done. ' + NOTE},
+    {'name': 'bve_signals',
+     'inputSchema': obj({'ahead': {'type': 'integer', 'default': 5},
+                         'panel_indexes': {'type': 'array', 'items': {'type': 'integer'},
+                                           'description': 'ATS panel indexes to read (default: all non-zero up to 256)'}}),
+     'description': 'Signal and section state: current signal index and speed limits (km/h), the section the train '
+                    'is in and the next sections (location, signal index, distance ahead), stop-signal sections, '
+                    'preceding train, and ATS/ATC plugin panel values (e.g. N-ATC indications). ' + NOTE},
+    {'name': 'bve_perf', 'inputSchema': obj({'window_s': {'type': 'number', 'default': 2}}),
+     'description': 'Frame rate over the last seconds (fps, mean/p95/max frame time) measured at BVE\'s draw call. '
+                    + NOTE},
+    {'name': 'bve_perf_survey',
+     'inputSchema': obj({
+         'from_m': {'type': 'number'}, 'to_m': {'type': 'number'}, 'step_m': {'type': 'number', 'default': 250},
+         'distances': {'type': 'array', 'items': {'type': 'number'}},
+         'view': {'type': 'string', 'enum': ['cab', 'fcam'], 'default': 'cab',
+                  'description': 'cab = move the train (normal view); fcam = free camera with the current settings'},
+         'settle_s': {'type': 'number', 'default': 1.5}, 'window_s': {'type': 'number', 'default': 1.0},
+     }),
+     'description': 'Measure frame rate at each position along a range (max 40) and list the slowest places - to find '
+                    'where scenery needs to be lighter. Pause BVE first so the train stays put. ' + NOTE},
+]
+TOOL_NAMES = {t['name'] for t in TOOLS}
+
+
+def log(*args):
+    print('[bve-mcp]', *args, file=sys.stderr, flush=True)
+
+
+class ToolError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def number(args, name, default=None, required=False):
+    if name not in args or args[name] is None:
+        if required:
+            raise ToolError('BAD_ARGUMENT', f'{name} is required')
+        return default
+    value = args[name]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ToolError('BAD_ARGUMENT', f'{name} must be a finite number')
+    return float(value)
+
+
+CURRENT = {'owner': None}
+
+
+def call(command, timeout=CALL_TIMEOUT, **fields):
+    if CURRENT['owner'] and 'owner' not in fields:
+        fields['owner'] = CURRENT['owner']
+    try:
+        return bve_cli.request(command, timeout=timeout, **fields)
+    except TimeoutError as exc:
+        raise ToolError('TIMEOUT', str(exc))
+    except OSError as exc:
+        raise ToolError('CONNECTION', str(exc))
+
+
+def wait_frames(start_frame, frames=2, limit_s=2.0):
+    end = time.monotonic() + limit_s
+    last = None
+    while time.monotonic() < end:
+        last = call('status')
+        if last.get('ok') and last.get('frame', -1) >= start_frame + frames:
+            return True, last
+        time.sleep(0.03)
+    return False, last
+
+
+def wait_ready(previous_generation=None, need_restore=False, timeout_s=45.0):
+    timeout_s = max(1.0, min(timeout_s, WAIT_CAP_S))
+    end = time.monotonic() + timeout_s
+    last_error = None
+    while time.monotonic() < end:
+        try:
+            ping = bve_cli.request('ping', timeout=1.5)
+        except (TimeoutError, OSError) as exc:  # BVE's UI thread is busy while loading
+            last_error = str(exc)
+            time.sleep(0.5)
+            continue
+        dialog = ping.get('load_dialog')
+        if dialog and dialog.get('open') and LAUNCH_LOAD['path']:
+            path, policy = LAUNCH_LOAD['path'], LAUNCH_LOAD['policy']
+            LAUNCH_LOAD['path'] = LAUNCH_LOAD['policy'] = None
+            decided = None
+            if policy == 'always':
+                call('load_dialog', action='continue')
+                decided = {'continued': True, 'by': 'always'}
+            elif policy == 'known':
+                decided = continue_if_known_on_disk(path)
+            if decided and decided.get('continued'):
+                AUTO_DECISION.clear()
+                AUTO_DECISION.update(decided)
+                time.sleep(0.5)
+                continue
+            if decided:
+                AUTO_DECISION.clear()
+                AUTO_DECISION.update(decided)
+        if dialog and dialog.get('open'):
+            errors = call('load_errors', limit=50)
+            note = dict(AUTO_DECISION) if AUTO_DECISION else None
+            AUTO_DECISION.clear()
+            return {'saved_baseline_check': note, 'ok': False, 'ready': False, 'code': 'LOAD_ERRORS_PENDING',
+                    'error': f"BVE is waiting at the load-error dialog: {dialog.get('errors')} errors, "
+                             f"{dialog.get('new_errors')} new. Inspect them, then bve_load_dialog(continue|abort).",
+                    'load_errors': errors}
+        generation_ok = previous_generation is None or ping.get('scenario_generation', 0) > previous_generation
+        restore = ping.get('last_restore')
+        restore_ok = not need_restore or (restore is not None)
+        if ping.get('scenario') and generation_ok and restore_ok:
+            status = call('status')
+            status['ready'] = True
+            if AUTO_DECISION:
+                status['auto_continued'] = dict(AUTO_DECISION)
+                AUTO_DECISION.clear()
+            return status
+        time.sleep(0.5)
+    return {'ok': True, 'ready': False, 'code': 'NOT_READY_YET',
+            'hint': 'Still loading (BVE does not answer while it reads files). Call bve_wait_ready again.',
+            'last_error': last_error}
+
+
+def label_fields(args):
+    fields = {}
+    if args.get('labels'):
+        fields['labels'] = True
+        for key in ('label_range_m', 'max_labels'):
+            v = number(args, key)
+            if v is not None:
+                fields[key] = int(v) if key == 'max_labels' else v
+        if isinstance(args.get('label_filter'), str) and args['label_filter']:
+            fields['label_filter'] = args['label_filter']
+    return fields
+
+
+def capture(fmt, width, extra):
+    """Queue a back-buffer capture and wait for it. Returns (payload, shot_info)."""
+    queued = call('screenshot', format=fmt, max_width=width, **extra)
+    if not queued.get('ok'):
+        return queued, None
+    seq = queued['seq']
+    end = time.monotonic() + 5.0
+    while time.monotonic() < end:
+        info = call('last_screenshot').get('screenshot') or {}
+        if info.get('seq') == seq:
+            payload = {**info, 'ok': bool(info.get('ok')),
+                       **{k: queued.get(k) for k in ('distance_m', 'paused', 'camera', 'time_ms')}}
+            return payload, info
+        time.sleep(0.05)
+    raise ToolError('CAPTURE_TIMEOUT', 'BVE drew no frame within 5 s (minimised window or a modal dialog?)')
+
+
+def survey(args):
+    if isinstance(args.get('distances'), list) and args['distances']:
+        points = []
+        for v in args['distances']:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ToolError('BAD_ARGUMENT', 'distances must be numbers')
+            points.append(float(v))
+    else:
+        start = number(args, 'from_m', required=True)
+        stop = number(args, 'to_m', required=True)
+        step = abs(number(args, 'step_m', 50.0)) or 50.0
+        sign = 1 if stop >= start else -1
+        n = int(math.floor(abs(stop - start) / step + 1e-9)) + 1
+        points = [start + sign * i * step for i in range(n)]
+    if not 1 <= len(points) <= 40:
+        raise ToolError('OUT_OF_RANGE', f'{len(points)} positions; use 1-40 (raise step_m or narrow the range)')
+    tile = int(number(args, 'tile_width', 400))
+    columns = int(number(args, 'columns', 4))
+    view = {}
+    for key in ('x_m', 'y_m', 'yaw_deg', 'pitch_deg', 'zoom'):
+        v = number(args, key)
+        if v is not None:
+            view[key] = v
+    if isinstance(args.get('track'), str):
+        view['track'] = args['track']
+    labels = label_fields(args)
+    shots, paths, captions = [], [], []
+    for d in points:
+        moved = call('fcam', distance_m=d, hide_panel=True, hide_overlays=True, **view)
+        view = {}  # later positions keep the same view settings on the bridge side
+        if not moved.get('ok'):
+            shots.append({'distance_m': d, 'ok': False, 'code': moved.get('code'), 'error': moved.get('error')})
+            continue
+        wait_frames(moved.get('frame_at_move', moved.get('frame', 0)))
+        payload, info = capture('jpg', tile, labels)
+        entry = {'distance_m': d, 'ok': payload.get('ok'), 'path': payload.get('path'),
+                 'train_moved': moved.get('train_moved')}
+        if payload.get('labels') is not None:
+            entry['labels'] = payload['labels']
+        shots.append(entry)
+        if payload.get('ok'):
+            paths.append(payload['path'])
+            captions.append(f'{d:,.0f} m')
+    if not paths:
+        return {'ok': False, 'code': 'CAPTURE_FAILED', 'error': 'No position could be captured', 'shots': shots}, []
+    sheet = call('sheet', paths=paths, captions=captions, columns=columns, tile_width=tile)
+    if not sheet.get('ok'):
+        return {**sheet, 'shots': shots}, []
+    with open(sheet['sheet']['path'], 'rb') as f:
+        data = base64.b64encode(f.read()).decode('ascii')
+    return ({'ok': True, 'sheet': sheet['sheet'], 'shots': shots},
+            [{'type': 'image', 'data': data, 'mimeType': 'image/jpeg'}])
+
+
+SCENARIO_KEYS = {'title': 'title', 'routetitle': 'route_title', 'vehicletitle': 'vehicle_title',
+                 'author': 'author', 'route': 'route', 'vehicle': 'vehicle'}
+
+
+def read_scenario_header(path):
+    with open(path, 'rb') as f:
+        raw = f.read(64 * 1024)
+    first = raw.split(b'\n', 1)[0].strip().lstrip(b'\xef\xbb\xbf')
+    if not first.lower().startswith(b'bvets scenario'):
+        return None
+    encoding = 'utf-8'
+    if b':' in first:
+        encoding = first.split(b':', 1)[1].strip().decode('ascii', 'ignore') or 'utf-8'
+    try:
+        text = raw.decode(encoding, 'replace')
+    except LookupError:
+        text = raw.decode('utf-8', 'replace')
+    info = {'path': path}
+    for line in text.splitlines()[1:]:
+        if '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        name = SCENARIO_KEYS.get(key.strip().lower())
+        if name and name not in info:
+            info[name] = value.strip()
+    return info
+
+
+def list_scenarios(args):
+    directory = args.get('directory')
+    if not directory:
+        try:
+            directory = os.path.dirname(bve_cli.request('ping', timeout=1.5).get('scenario_path') or '')
+        except (TimeoutError, OSError):
+            directory = ''
+    if not directory or not os.path.isdir(directory):
+        raise ToolError('BAD_ARGUMENT', 'Give directory (no scenario is open to take the folder from)')
+    depth = max(0, min(3, int(number(args, 'depth', 2))))
+    needle = (args.get('filter') or '').lower()
+    found = []
+    for level in range(depth + 1):
+        pattern = os.path.join(directory, *(['*'] * level), '*.txt')
+        for path in sorted(glob.glob(pattern)):
+            if len(found) >= 300:
+                break
+            try:
+                info = read_scenario_header(path)
+            except OSError:
+                continue
+            if info is None:
+                continue
+            haystack = (os.path.basename(path) + ' ' + info.get('title', '')).lower()
+            if needle and needle not in haystack:
+                continue
+            found.append(info)
+    return {'ok': True, 'directory': directory, 'count': len(found), 'truncated': len(found) >= 300,
+            'scenarios': found}
+
+
+def bve_running():
+    try:
+        out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq BveTs.exe', '/NH'], capture_output=True,
+                             timeout=10, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return b'BveTs.exe' in out.stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def ping_quiet():
+    try:
+        return bve_cli.request('ping', timeout=2.0)
+    except (TimeoutError, OSError):
+        return None
+
+
+def close_bve(args):
+    force = bool(args.get('force', False))
+    wait_s = max(1.0, min(number(args, 'wait_s', 20.0), WAIT_CAP_S))
+    if not bve_running():
+        return {'ok': True, 'closed': True, 'was_running': False}
+    ping = ping_quiet()
+    lease = (ping or {}).get('lease') or None
+    holder = lease.get('owner') if isinstance(lease, dict) else None
+    me = CURRENT['owner'] or args.get('owner')
+    if holder and holder != me and not force:
+        raise ToolError('LOCKED', f"BVE is in use by '{holder}'; pass force=true only if that work has stopped")
+    pid = (ping or {}).get('pid')
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    target = ['/PID', str(int(pid))] if pid else ['/IM', 'BveTs.exe']
+    # Without /F taskkill posts WM_CLOSE: BVE closes as if its window was closed.
+    subprocess.run(['taskkill'] + target, capture_output=True, timeout=15, creationflags=flags)
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end and bve_running():
+        time.sleep(0.5)
+    result = {'ok': True, 'was_running': True, 'pid': pid, 'forced': False}
+    if bve_running():
+        if not force:
+            raise ToolError('BUSY', 'BVE did not close (a dialog may be open, e.g. the load-error dialog); '
+                                    'answer it or call bve_close(force=true)')
+        subprocess.run(['taskkill', '/F'] + target, capture_output=True, timeout=15, creationflags=flags)
+        end = time.monotonic() + 10
+        while time.monotonic() < end and bve_running():
+            time.sleep(0.5)
+        result['forced'] = True
+    result['closed'] = not bve_running()
+    if not result['closed']:
+        result['ok'] = False
+        result['code'] = 'BUSY'
+        result['error'] = 'BVE is still running'
+    return result
+
+
+def file_sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def install_dll(args):
+    import re
+    import shutil
+    version = args.get('version')
+    if not isinstance(version, str) or not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise ToolError('BAD_ARGUMENT', 'version must look like 0.6.1')
+    if bve_running():
+        raise ToolError('BUSY', 'Close BVE first (bve_close); a loaded DLL cannot be replaced')
+    cli_dir = os.path.join(BVEEX_DIR, 'BveDevBridgeCli')
+    src = os.path.join(cli_dir, 'pending_' + version, 'BveDevBridge.dll')
+    dst = os.path.join(BVEEX_DIR, '2.0', 'Extensions', 'BveDevBridge.dll')
+    if not os.path.isfile(src):
+        raise ToolError('NOT_FOUND', f'Not staged: {src}')
+    with open(src, 'rb') as f:
+        if f.read(2) != b'MZ':
+            raise ToolError('BAD_ARGUMENT', 'Staged file is not a DLL')
+    result = {'ok': True, 'version': version, 'installed': dst, 'sha256': file_sha256(src)}
+    if os.path.isfile(dst):
+        old = file_sha256(dst)
+        if old == result['sha256']:
+            result['note'] = 'Already installed'
+            return result
+        backup_dir = os.path.join(cli_dir, 'backup_before_' + version + '_' + time.strftime('%Y%m%d_%H%M%S'))
+        os.makedirs(backup_dir, exist_ok=True)
+        shutil.copy2(dst, os.path.join(backup_dir, 'BveDevBridge.dll'))
+        result['backup'] = backup_dir
+        result['previous_sha256'] = old
+    tmp = dst + '.new'
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+    if file_sha256(dst) != result['sha256']:
+        raise ToolError('IO', 'Copy verification failed')
+    return result
+
+
+def load_baselines():
+    try:
+        with open(BASELINE_FILE, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def error_keys(errors):
+    return sorted({f"{e.get('text', '')}|{e.get('file', '')}" for e in errors or []})
+
+
+def remember_baseline(path, errors):
+    if not path:
+        return
+    data = load_baselines()
+    data[path.lower()] = {'errors': error_keys(errors), 'saved': time.strftime('%Y-%m-%d %H:%M:%S')}
+    try:
+        os.makedirs(os.path.dirname(BASELINE_FILE), exist_ok=True)
+        tmp = BASELINE_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, BASELINE_FILE)
+    except OSError:
+        pass
+
+
+def continue_if_known_on_disk(path):
+    """A freshly started BVE has no baseline in memory; compare with the last continued load saved on this PC."""
+    stored = load_baselines().get((path or '').lower())
+    if not stored:
+        return None
+    listed = call('load_errors')
+    if not listed.get('dialog_open'):
+        return None
+    new = [k for k in error_keys(listed.get('errors')) if k not in set(stored.get('errors', []))]
+    if new:
+        return {'new_errors_vs_saved_baseline': new}
+    call('load_dialog', action='continue')
+    return {'continued': True, 'by': 'saved baseline', 'errors': len(listed.get('errors') or [])}
+
+
+def launch_detached(argv, cwd):
+    """Start BVE so that it outlives this MCP server (the app may restart or update the server at any time)."""
+    flags = (getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
+    breakaway = getattr(subprocess, 'CREATE_BREAKAWAY_FROM_JOB', 0)
+    try:
+        return subprocess.Popen(argv, cwd=cwd, close_fds=True, creationflags=flags | breakaway)
+    except OSError:  # the job does not allow breakaway
+        return subprocess.Popen(argv, cwd=cwd, close_fds=True, creationflags=flags)
+
+
+def open_scenario(args):
+    path = args.get('path')
+    if not isinstance(path, str) or not os.path.isabs(path):
+        raise ToolError('BAD_ARGUMENT', 'path must be an absolute path to a scenario .txt')
+    if not os.path.isfile(path):
+        raise ToolError('NOT_FOUND', f'Scenario file not found: {path}')
+    if read_scenario_header(path) is None:
+        raise ToolError('BAD_ARGUMENT', 'Not a BVE scenario file (first line is not "BveTs Scenario")')
+    policy = args.get('auto_continue', 'known')
+    if policy not in ('never', 'known', 'always'):
+        raise ToolError('BAD_ARGUMENT', 'auto_continue must be never, known or always')
+    wait_s = number(args, 'wait_s', 50.0)
+    try:
+        bve_cli.request('ping', timeout=2.0)
+        reachable = True
+    except (TimeoutError, OSError):
+        reachable = False
+    if reachable:
+        started = call('open_scenario', path=path, auto_continue=policy)
+        if not started.get('ok'):
+            return started
+        result = wait_ready(started.get('previous_generation', 0), need_restore=False, timeout_s=wait_s)
+        result['open_requested'] = started
+        return result
+    running = bve_running()
+    if running:
+        raise ToolError('BUSY', 'BVE is running but not answering (busy loading or without BveDevBridge); retry '
+                                'after bve_wait_ready')
+    if not args.get('launch', True):
+        raise ToolError('CONNECTION', 'BVE is not running')
+    if os.path.basename(BVE_EXE).lower() != 'bvets.exe' or not os.path.isfile(BVE_EXE):
+        raise ToolError('NOT_FOUND', f'BVE executable not found: {BVE_EXE} (set BVE_EXE)')
+    # BVE opens the first command-line argument as its scenario at start-up (no selection dialog).
+    LAUNCH_LOAD['path'], LAUNCH_LOAD['policy'] = path, policy
+    AUTO_DECISION.clear()
+    launch_detached([BVE_EXE, path], os.path.dirname(BVE_EXE))
+    result = wait_ready(0, need_restore=False, timeout_s=wait_s)
+    if result.get('code') == 'LOAD_ERRORS_PENDING' and not result.get('saved_baseline_check') and policy == 'known':
+        result['note'] = ('No saved baseline for this scenario yet; review the errors and answer with '
+                          'bve_load_dialog (a continue is remembered for next time).')
+    result['launched'] = BVE_EXE
+    return result
+
+
+def load_views():
+    try:
+        with open(VIEWS_FILE, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def store_views(views):
+    os.makedirs(os.path.dirname(VIEWS_FILE), exist_ok=True)
+    tmp = VIEWS_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(views, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, VIEWS_FILE)
+
+
+def view_name(args):
+    name = args.get('name')
+    if not isinstance(name, str) or not name.strip() or len(name) > 80:
+        raise ToolError('BAD_ARGUMENT', 'name must be 1-80 characters')
+    return name.strip()
+
+
+def view_save(args):
+    name = view_name(args)
+    status = call('status')
+    if not status.get('ok'):
+        return status
+    ping = call('ping')
+    entry = {'scenario_path': ping.get('scenario_path'), 'train_m': status.get('distance_m'),
+             'camera': status.get('camera'), 'note': args.get('note') or '',
+             'saved': time.strftime('%Y-%m-%d %H:%M:%S'), 'by': CURRENT['owner']}
+    views = load_views()
+    views[name] = entry
+    store_views(views)
+    return {'ok': True, 'name': name, 'view': entry, 'file': VIEWS_FILE}
+
+
+def view_load(args):
+    name = view_name(args)
+    views = load_views()
+    if name not in views:
+        raise ToolError('NOT_FOUND', f'No saved view {name!r}; see bve_view_list')
+    v = views[name]
+    cam = v.get('camera') or {}
+    result = {'ok': True, 'name': name, 'view': v}
+    ping = call('ping')
+    if v.get('scenario_path') and ping.get('scenario_path') and \
+            os.path.normcase(v['scenario_path']) != os.path.normcase(ping['scenario_path']):
+        result['warning'] = 'Saved for another scenario: ' + v['scenario_path']
+    mode = cam.get('mode', 'cab')
+    if mode == 'free':
+        fields = {k: cam[k] for k in ('distance_m', 'x_m', 'y_m', 'yaw_deg', 'pitch_deg', 'zoom',
+                                      'hide_panel', 'hide_overlays') if cam.get(k) is not None}
+        if cam.get('track'):
+            fields['track'] = cam['track']
+        moved = call('fcam', move_train=True, **fields)
+        if moved.get('ok') and v.get('train_m') is not None and not moved.get('train_moved'):
+            pass  # the train only matters for the drawn range; fcam keeps it valid
+    else:
+        if v.get('train_m') is not None:
+            moved = call('goto', distance_m=v['train_m'], stop=True)
+            if not moved.get('ok'):
+                return moved
+        if mode == 'offset':
+            moved = call('camera', **{k: cam.get(k, 0.0) or 0.0 for k in ('x_m', 'y_m', 'z_m', 'yaw_deg', 'pitch_deg')},
+                         zoom=cam.get('zoom', 1.0) or 1.0)
+        else:
+            moved = call('camera', reset=True)
+    if not moved.get('ok'):
+        return moved
+    rendered, _ = wait_frames(moved.get('frame_at_move', moved.get('frame', 0)))
+    result['rendered'] = rendered
+    return result
+
+
+def positions(args, default_step):
+    if isinstance(args.get('distances'), list) and args['distances']:
+        points = []
+        for v in args['distances']:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ToolError('BAD_ARGUMENT', 'distances must be numbers')
+            points.append(float(v))
+    else:
+        start = number(args, 'from_m', required=True)
+        stop = number(args, 'to_m', required=True)
+        step = abs(number(args, 'step_m', default_step)) or default_step
+        sign = 1 if stop >= start else -1
+        n = int(math.floor(abs(stop - start) / step + 1e-9)) + 1
+        points = [start + sign * i * step for i in range(n)]
+    if not 1 <= len(points) <= 40:
+        raise ToolError('OUT_OF_RANGE', f'{len(points)} positions; use 1-40 (raise step_m or narrow the range)')
+    return points
+
+
+def perf_survey(args):
+    points = positions(args, 250.0)
+    view = args.get('view', 'cab')
+    if view not in ('cab', 'fcam'):
+        raise ToolError('BAD_ARGUMENT', 'view must be cab or fcam')
+    settle = max(0.3, min(5.0, number(args, 'settle_s', 1.5)))
+    window = max(0.3, min(5.0, number(args, 'window_s', 1.0)))
+    rows = []
+    for d in points:
+        moved = call('fcam', distance_m=d) if view == 'fcam' else call('goto', distance_m=d, stop=True)
+        if not moved.get('ok'):
+            rows.append({'distance_m': d, 'ok': False, 'code': moved.get('code')})
+            continue
+        time.sleep(settle)
+        measured = call('perf', window_s=window).get('perf') or {}
+        rows.append({'distance_m': d, 'ok': True, **{k: measured.get(k) for k in ('fps', 'frame_ms_mean', 'frame_ms_p95', 'frame_ms_max', 'frames')}})
+    measured_rows = [r for r in rows if r.get('fps')]
+    slowest = sorted(measured_rows, key=lambda r: r['fps'])[:5]
+    return {'ok': True, 'view': view, 'rows': rows, 'slowest': slowest,
+            'fps_min': min((r['fps'] for r in measured_rows), default=None),
+            'fps_median': sorted(r['fps'] for r in measured_rows)[len(measured_rows) // 2] if measured_rows else None}
+
+
+def diff_images(before, after, threshold=24):
+    result = call('diff', before=before, after=after, threshold=threshold)
+    if not result.get('ok'):
+        return result, []
+    with open(result['diff']['path'], 'rb') as f:
+        data = base64.b64encode(f.read()).decode('ascii')
+    return result, [{'type': 'image', 'data': data, 'mimeType': 'image/jpeg'}]
+
+
+def call_tool(name, args):
+    """Returns (payload_dict, extra_content_list)."""
+    if name == 'bve_ping':
+        return call('ping'), []
+    if name == 'bve_status':
+        return call('status'), []
+    if name == 'bve_goto':
+        fields = {}
+        modes = [k for k in ('distance_m', 'delta_m', 'station') if args.get(k) is not None]
+        if len(modes) != 1:
+            raise ToolError('BAD_ARGUMENT', 'Give exactly one of distance_m, delta_m, station')
+        if modes[0] == 'station':
+            station = args['station']
+            if isinstance(station, bool) or not isinstance(station, (str, int)):
+                raise ToolError('BAD_ARGUMENT', 'station must be a name or an index')
+            fields['station'] = station
+            offset = number(args, 'offset_m')
+            if offset is not None:
+                fields['offset_m'] = offset
+        else:
+            fields[modes[0]] = number(args, modes[0], required=True)
+            if abs(fields[modes[0]]) > 10_000_000:
+                raise ToolError('OUT_OF_RANGE', 'distance outside supported numeric range')
+        fields['stop'] = not bool(args.get('keep_speed', False))
+        result = call('goto', **fields)
+        if result.get('ok') and args.get('wait_render', True):
+            rendered, status = wait_frames(result.get('frame_at_move', result.get('frame', 0)))
+            result['rendered'] = rendered
+            if status:
+                result['frame_now'] = status.get('frame')
+        return result, []
+    if name == 'bve_speed':
+        speed = number(args, 'speed_kmh', required=True)
+        if abs(speed) > 500:
+            raise ToolError('OUT_OF_RANGE', 'speed_kmh must be within ±500')
+        return call('speed', speed_kmh=speed), []
+    if name == 'bve_pause':
+        paused = args.get('paused')
+        if not isinstance(paused, bool):
+            raise ToolError('BAD_ARGUMENT', 'paused must be true or false')
+        return call('pause', paused=paused), []
+    if name == 'bve_screenshot':
+        fmt = args.get('format', 'jpg')
+        if fmt not in ('jpg', 'png'):
+            raise ToolError('BAD_ARGUMENT', 'format must be jpg or png')
+        width = int(number(args, 'max_width', 1280))
+        payload, shot = capture(fmt, width, label_fields(args))
+        if not payload.get('ok'):
+            return payload, []
+        with open(shot['path'], 'rb') as f:
+            data = base64.b64encode(f.read()).decode('ascii')
+        mime = 'image/png' if fmt == 'png' else 'image/jpeg'
+        return payload, [{'type': 'image', 'data': data, 'mimeType': mime}]
+    if name == 'bve_claim':
+        fields = {'owner': args.get('owner'), 'force': bool(args.get('force', False))}
+        ttl = number(args, 'ttl_s')
+        if ttl is not None:
+            fields['ttl_s'] = ttl
+        return call('claim', **fields), []
+    if name == 'bve_release':
+        return call('release', owner=args.get('owner'), force=bool(args.get('force', False))), []
+    if name == 'bve_load_errors':
+        return call('load_errors', limit=int(number(args, 'limit', 200))), []
+    if name == 'bve_load_dialog':
+        if args.get('action') not in ('continue', 'abort'):
+            raise ToolError('BAD_ARGUMENT', 'action must be continue or abort')
+        listed = call('load_errors') if args['action'] == 'continue' else None
+        answered = call('load_dialog', action=args['action'])
+        if answered.get('ok') and listed and listed.get('dialog_open'):
+            remember_baseline((ping_quiet() or {}).get('scenario_path'), listed.get('errors'))
+        return answered, []
+    if name == 'bve_close':
+        return close_bve(args), []
+    if name == 'bve_install_dll':
+        return install_dll(args), []
+    if name == 'bve_load_policy':
+        if args.get('policy') not in ('never', 'known', 'always'):
+            raise ToolError('BAD_ARGUMENT', 'policy must be never, known or always')
+        return call('load_policy', policy=args['policy']), []
+    if name == 'bve_memory':
+        return call('memory'), []
+    if name == 'bve_survey':
+        return survey(args)
+    if name == 'bve_diff':
+        before, after = args.get('before'), args.get('after')
+        if not isinstance(before, str) or not isinstance(after, str):
+            raise ToolError('BAD_ARGUMENT', 'before and after must be paths')
+        return diff_images(before, after, int(number(args, 'threshold', 24)))
+    if name == 'bve_view_save':
+        return view_save(args), []
+    if name == 'bve_view_load':
+        return view_load(args), []
+    if name == 'bve_view_list':
+        needle = (args.get('filter') or '').lower()
+        views = load_views()
+        items = [{'name': k, 'note': v.get('note'), 'saved': v.get('saved'), 'by': v.get('by'),
+                  'mode': (v.get('camera') or {}).get('mode'), 'train_m': v.get('train_m'),
+                  'scenario': os.path.basename(v.get('scenario_path') or '')}
+                 for k, v in sorted(views.items()) if needle in k.lower() or needle in (v.get('note') or '').lower()]
+        return {'ok': True, 'file': VIEWS_FILE, 'count': len(items), 'views': items}, []
+    if name == 'bve_view_delete':
+        vname = view_name(args)
+        views = load_views()
+        if vname not in views:
+            raise ToolError('NOT_FOUND', f'No saved view {vname!r}')
+        del views[vname]
+        store_views(views)
+        return {'ok': True, 'deleted': vname}, []
+    if name == 'bve_time':
+        fields = {}
+        if isinstance(args.get('time'), str):
+            fields['time'] = args['time']
+        for key in ('time_ms', 'delta_s'):
+            v = number(args, key)
+            if v is not None:
+                fields[key] = v
+        if len(fields) != 1:
+            raise ToolError('BAD_ARGUMENT', 'Give exactly one of time, time_ms, delta_s')
+        return call('time', **fields), []
+    if name == 'bve_light':
+        fields = {}
+        if args.get('reset'):
+            fields['reset'] = True
+        if args.get('preset') is not None:
+            fields['preset'] = args['preset']
+        for key in ('ambient', 'diffuse'):
+            if args.get(key) is not None:
+                v = args[key]
+                if not isinstance(v, list) or len(v) != 3 or not all(isinstance(c, int) and 0 <= c <= 255 for c in v):
+                    raise ToolError('BAD_ARGUMENT', f'{key} must be [r, g, b] with 0-255')
+                fields[key] = v
+        return call('light', **fields), []
+    if name == 'bve_draw_range':
+        if args.get('reset'):
+            return call('draw_range', reset=True), []
+        fields = {k: number(args, k) for k in ('front_m', 'back_m') if number(args, k) is not None}
+        return call('draw_range', **fields), []
+    if name == 'bve_signals':
+        fields = {'ahead': int(number(args, 'ahead', 5))}
+        if isinstance(args.get('panel_indexes'), list):
+            fields['panel_indexes'] = [int(i) for i in args['panel_indexes'] if isinstance(i, int)]
+        return call('signals', **fields), []
+    if name == 'bve_perf':
+        return call('perf', window_s=number(args, 'window_s', 2.0)), []
+    if name == 'bve_perf_survey':
+        return perf_survey(args), []
+    if name == 'bve_scenarios':
+        return list_scenarios(args), []
+    if name == 'bve_open_scenario':
+        return open_scenario(args), []
+    if name == 'bve_camera':
+        if args.get('reset'):
+            return call('camera', reset=True), []
+        fields = {k: number(args, k, 0.0) for k in ('x_m', 'y_m', 'z_m', 'yaw_deg', 'pitch_deg')}
+        fields['zoom'] = number(args, 'zoom', 1.0)
+        return call('camera', **fields), []
+    if name == 'bve_fcam':
+        if args.get('reset'):
+            return call('fcam', reset=True), []
+        fields = {}
+        for key in ('distance_m', 'delta_m', 'offset_m', 'x_m', 'y_m', 'yaw_deg', 'pitch_deg', 'zoom'):
+            v = number(args, key)
+            if v is not None:
+                fields[key] = v
+        if args.get('station') is not None:
+            station = args['station']
+            if isinstance(station, bool) or not isinstance(station, (str, int)):
+                raise ToolError('BAD_ARGUMENT', 'station must be a name or an index')
+            fields['station'] = station
+        if args.get('track') is not None:
+            if not isinstance(args['track'], str):
+                raise ToolError('BAD_ARGUMENT', 'track must be an other-track key')
+            fields['track'] = args['track']
+        for key in ('hide_panel', 'hide_overlays', 'move_train'):
+            if key in args:
+                if not isinstance(args[key], bool):
+                    raise ToolError('BAD_ARGUMENT', f'{key} must be true or false')
+                fields[key] = args[key]
+        result = call('fcam', **fields)
+        if result.get('ok') and args.get('wait_render', True):
+            rendered, status = wait_frames(result.get('frame_at_move', result.get('frame', 0)))
+            result['rendered'] = rendered
+        return result, []
+    if name == 'bve_reload':
+        policy = args.get('auto_continue', 'known')
+        if policy not in ('never', 'known', 'always'):
+            raise ToolError('BAD_ARGUMENT', 'auto_continue must be never, known or always')
+        keep = bool(args.get('keep_position', True))
+        structures = args.get('structures', True)
+        if not isinstance(structures, bool):
+            raise ToolError('BAD_ARGUMENT', 'structures must be true or false')
+        wait_s = number(args, 'wait_s', 35.0)
+        before = None
+        PENDING_COMPARE['before'] = None
+        if args.get('compare'):
+            shot, info = capture('jpg', 1280, {})
+            if not shot.get('ok'):
+                return shot, []
+            before = info['path']
+        started = call('reload', keep_position=keep, structures=structures, auto_continue=policy)
+        if not started.get('ok'):
+            return started, []
+        result = wait_ready(started.get('previous_generation', 0), need_restore=keep, timeout_s=wait_s)
+        result['reload_requested'] = started
+        if before and result.get('ready'):
+            status = call('status')
+            wait_frames(status.get('frame', 0), frames=3)
+            shot, info = capture('jpg', 1280, {})
+            if shot.get('ok'):
+                diff, images = diff_images(before, info['path'])
+                result['compare'] = {'before': before, 'after': info['path'], **(diff.get('diff') or {})}
+                return result, images
+        elif before:
+            PENDING_COMPARE['before'] = before
+            result['compare'] = {'before': before, 'note': 'Not ready yet; bve_wait_ready will return the difference image once loaded'}
+        return result, []
+    if name == 'bve_wait_ready':
+        result = wait_ready(timeout_s=number(args, 'timeout_s', 35.0))
+        before = PENDING_COMPARE['before']
+        if before and result.get('ready'):
+            PENDING_COMPARE['before'] = None
+            status = call('status')
+            wait_frames(status.get('frame', 0), frames=3)
+            shot, info = capture('jpg', 1280, {})
+            if shot.get('ok'):
+                diff, images = diff_images(before, info['path'])
+                result['compare'] = {'before': before, 'after': info['path'], **(diff.get('diff') or {})}
+                return result, images
+        return result, []
+    if name == 'bve_stations':
+        return call('stations'), []
+    if name == 'bve_track':
+        fields = {}
+        for key in ('distance_m', 'other_range_m', 'max_tracks'):
+            v = number(args, key)
+            if v is not None:
+                fields[key] = v
+        return call('track', **fields), []
+    if name == 'bve_structures':
+        fields = {}
+        for key in ('from_m', 'to_m', 'limit'):
+            v = number(args, key)
+            if v is not None:
+                fields[key] = int(v) if key == 'limit' else v
+        return call('structures', **fields), []
+    raise KeyError(name)
+
+
+def tool_result(payload, is_error, extra=()):
+    content = list(extra) + [{'type': 'text', 'text': json.dumps(payload, ensure_ascii=False, allow_nan=False)}]
+    return {'content': content, 'structuredContent': payload, 'isError': is_error}
+
+
+def handle(msg):
+    method = msg.get('method')
+    params = msg.get('params') or {}
+    if method == 'initialize':
+        return {'protocolVersion': params.get('protocolVersion') or DEFAULT_PROTOCOL,
+                'capabilities': {'tools': {'listChanged': False}},
+                'serverInfo': SERVER_INFO,
+                'instructions': 'Start with bve_claim(owner=<your chat/task name>) and pass that owner on every '
+                                'call. Open scenarios with bve_scenarios + bve_open_scenario (no window clicks). '
+                                'Typical loop: bve_pause(true) -> bve_fcam or bve_survey -> bve_screenshot '
+                                '(labels=true to identify structures) -> edit files -> bve_reload(structures=false '
+                                'if only map files changed) -> screenshot from the same kept view. Check bve_memory '
+                                'before repeated full reloads. Save framings with bve_view_save; reload with compare=true for a difference image. bve_release when '
+                                'done. ' + NOTE}
+    if method == 'ping':
+        return {}
+    if method == 'tools/list':
+        return {'tools': TOOLS}
+    if method == 'tools/call':
+        name = params.get('name')
+        args = params.get('arguments') or {}
+        if name not in TOOL_NAMES:
+            raise LookupError(f'Unknown tool: {name}')
+        owner = args.get('owner')
+        CURRENT['owner'] = owner.strip() if isinstance(owner, str) and owner.strip() else None
+        try:
+            payload, extra = call_tool(name, args)
+            return tool_result(payload, payload.get('ok') is not True, extra)
+        except ToolError as exc:
+            return tool_result({'ok': False, 'code': exc.code, 'error': str(exc)}, True)
+        except (OSError, ValueError) as exc:
+            return tool_result({'ok': False, 'code': 'CLIENT_ERROR', 'error': str(exc)}, True)
+    raise NotImplementedError(method)
+
+
+def send(obj_):
+    data = json.dumps(obj_, ensure_ascii=False, allow_nan=False).encode('utf-8') + b'\n'
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+
+
+def main():
+    log('started; bridge', f'{bve_cli.HOST}:{bve_cli.PORT}')
+    for raw in sys.stdin.buffer:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw.decode('utf-8'))
+        except (ValueError, UnicodeError):
+            send({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'Parse error'}})
+            continue
+        if not isinstance(msg, dict) or 'method' not in msg:
+            continue  # responses or junk: nothing to do
+        msg_id = msg.get('id')
+        is_request = 'id' in msg
+        try:
+            result = handle(msg)
+            if is_request:
+                send({'jsonrpc': '2.0', 'id': msg_id, 'result': result})
+        except NotImplementedError:
+            if is_request:
+                send({'jsonrpc': '2.0', 'id': msg_id,
+                      'error': {'code': -32601, 'message': f"Method not found: {msg.get('method')}"}})
+        except LookupError as exc:
+            if is_request:
+                send({'jsonrpc': '2.0', 'id': msg_id, 'error': {'code': -32602, 'message': str(exc)}})
+        except Exception as exc:  # keep the server alive
+            log('internal error:', repr(exc))
+            if is_request:
+                send({'jsonrpc': '2.0', 'id': msg_id, 'error': {'code': -32603, 'message': str(exc)}})
+
+
+if __name__ == '__main__':
+    main()

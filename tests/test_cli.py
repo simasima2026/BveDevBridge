@@ -1,0 +1,77 @@
+import contextlib
+import io
+import json
+import socket
+import threading
+import unittest
+from unittest.mock import patch
+import bve_cli
+
+class CliTests(unittest.TestCase):
+    def test_goto_roundtrip(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+            server.bind(('127.0.0.1', 0))
+            server.settimeout(2)
+            received = []
+            def mock():
+                data, addr = server.recvfrom(8192)
+                req = json.loads(data)
+                received.append(req)
+                server.sendto(b'{"id":"wrong","protocol":1}', addr)
+                server.sendto(json.dumps(dict(id=req['id'],protocol=1,ok=True,distance_m=req['distance_m'],speed_kmh=0)).encode(),addr)
+            thread = threading.Thread(target=mock)
+            thread.start()
+            with patch.object(bve_cli,'PORT',server.getsockname()[1]), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(bve_cli.main(['goto','125000.25']),0)
+            thread.join()
+            self.assertEqual(received[0]['distance_m'],125000.25)
+            self.assertTrue(received[0]['stop'])
+            self.assertEqual(json.loads(out.getvalue())['distance_m'],125000.25)
+    def test_legacy_unverified(self):
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as server:
+            server.bind(('127.0.0.1',0)); server.settimeout(1)
+            with patch.object(bve_cli,'LEGACY_PORT',server.getsockname()[1]), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(bve_cli.main(['--legacy','goto','100.5','--keep-speed']),3)
+            self.assertEqual(server.recvfrom(1024)[0],b'setposition 100.50000000')
+            self.assertFalse(json.loads(out.getvalue())['verified'])
+    def test_timeout(self):
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as server:
+            server.bind(('127.0.0.1',0))
+            with patch.object(bve_cli,'PORT',server.getsockname()[1]),contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(bve_cli.main(['--timeout','0.1','status']),2)
+            self.assertFalse(json.loads(out.getvalue())['ok'])
+    def test_range(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bve_cli.main(['speed','501']),2)
+    def test_legacy_status_unsupported(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bve_cli.main(['--legacy','status']),2)
+    def test_pause_fields(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+            server.bind(('127.0.0.1', 0)); server.settimeout(2)
+            got = []
+            def mock():
+                data, addr = server.recvfrom(8192); req = json.loads(data); got.append(req)
+                server.sendto(json.dumps(dict(id=req['id'], protocol=1, ok=True, paused=True)).encode(), addr)
+            t = threading.Thread(target=mock); t.start()
+            with patch.object(bve_cli,'PORT',server.getsockname()[1]), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bve_cli.main(['pause','on']),0)
+            t.join()
+            self.assertEqual(got[0]['command'], 'pause'); self.assertIs(got[0]['paused'], True)
+    def test_fcam_and_map_only_reload_fields(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+            server.bind(('127.0.0.1', 0)); server.settimeout(2)
+            got = []
+            def mock():
+                for _ in range(2):
+                    data, addr = server.recvfrom(8192); req = json.loads(data); got.append(req)
+                    server.sendto(json.dumps(dict(id=req['id'], protocol=1, ok=True)).encode(), addr)
+            t = threading.Thread(target=mock); t.start()
+            with patch.object(bve_cli,'PORT',server.getsockname()[1]), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bve_cli.main(['fcam','151500','--y','20','--pitch','30','--zoom','2','--track','s0']),0)
+                self.assertEqual(bve_cli.main(['reload','--map-only']),0)
+            t.join()
+            self.assertEqual((got[0]['distance_m'], got[0]['y_m'], got[0]['pitch_deg'], got[0]['zoom'], got[0]['track']), (151500, 20, 30, 2, 's0'))
+            self.assertIs(got[0]['hide_panel'], True)
+            self.assertIs(got[1]['structures'], False)
+if __name__ == '__main__': unittest.main()
