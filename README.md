@@ -13,10 +13,17 @@ BVE Trainsim 6 での路線制作を、AI（Claude など）や自作スクリ�
 |---|---|
 | BVE Trainsim | 6.0.7554.619（BVE 5 は未確認） |
 | [BveEX](https://github.com/automatic9045/BveEX) | 2.1 |
-| Python（MCP サーバー・CLI） | 3.8 以上（標準ライブラリのみ） |
+| Python（MCP サーバー・CLI） | 3.8 以上（標準ライブラリのみ）。mcpb は `python` コマンドで起動するので、コマンドプロンプトで `python --version` が通ること（`py` ランチャーだけでは起動しない） |
 | Claude デスクトップアプリ（MCP で使う場合） | — |
 
 Windows 専用です。
+
+通信には UDP の `127.0.0.1:10493` を使います。このポート番号は固定で、変える設定はまだありません。他のアプリが同じポートを使っていると BveDevBridge は通信できません。
+
+> **分からないことがあったら**
+> 導入や使い方で迷ったら、作業に使う AI（Claude、ChatGPT、Codex など）にこのリポジトリの URL
+> `https://github.com/simasima2026/BveDevBridge`
+> を貼り付けて、「これを自分の環境に導入したい」などと聞いてください。README とソースを読んで、あなたの環境に合わせて案内してくれるはずです。
 
 ## ライセンスと注意
 
