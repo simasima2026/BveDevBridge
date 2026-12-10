@@ -2,6 +2,8 @@
 
 BVE と同じ Windows PC 上で Codex のローカルセッションを使います。Claude 用の `.mcpb` は不要です。構成は **Codex → Python（stdio）→ BveDevBridge.dll（`127.0.0.1:10493/UDP`）→ BVE** です。クラウド側の `127.0.0.1` は Windows PC を指しません。
 
+画像の保存先は任意で設定できます。[画像保存先の設定](image-output.md) を参照してください。BVE プロセスに環境変数を継承させる必要があります。
+
 ## 1. BVE 側と Python を準備する
 
 1. BVE 6、BveEX、Python 3.8 以上を Windows に入れます。プロジェクトで確認済みの組み合わせは BVE 6.0.7554.619、BveEX 2.1、Python 3.11 です。Python の追加パッケージは不要です。
