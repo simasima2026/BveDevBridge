@@ -164,6 +164,22 @@ Release には DLL 単体ではなく `BveDevBridge.dll` と `LICENSE` のみを
 
 テスト（模擬 BVE を相手にした MCP・CLI のテスト）: `python -m unittest discover -s tests`
 
+## 実際の使用例
+
+制作中の長野新幹線データにおける、Claudeを用いた北長野駅周辺の景観制作・検証の例です。
+
+AIがBveDevBridgeを介して自由視点の移動とスクリーンショットの取得を繰り返し、車両の配置・向き・架線設備などを確認しています。実際の描画結果を基に、問題箇所の特定、Mapデータの修正、再読込による確認といった一連の作業を進めることができます。
+
+Claudeによる景観の確認と修正作業
+<img width="812" height="931" alt="image" src="https://github.com/user-attachments/assets/a1774060-a1f5-4ef9-88b6-844942579d11" />
+
+BveDevBridgeを介して取得した北長野駅構内の画像
+<img width="1280" height="652" alt="image" src="https://github.com/user-attachments/assets/c3a27dba-10d9-4dd5-8d5d-6f30104b685a" /><img width="1280" height="652" alt="image" src="https://github.com/user-attachments/assets/e4451c5b-56d4-46ad-a886-caac3d72d581" />
+
+
+
+※ 掲載画像はデモ用に作成したものではなく、実際の路線制作作業中のものです。データの編集自体はAIクライアント側で行っており、BveDevBridgeはBVE本体の操作と実機検証を担っています。
+
 ## 実装上の注意(というか走り書きメモ)
 
 - 視点の変更は `ObjectDrawer.Draw` の前後だけ適用して戻す（BVE は毎フレーム視点を再計算するため）。パネル・補助表示は `VehiclePanel.Draw` / `AssistantSet.Draw` を自由視点中だけ省略。
