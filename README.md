@@ -39,6 +39,9 @@ Windows 専用です。
 
 ## 導入
 
+- [Codex CLI / IDE 拡張への導入](docs/codex.md)
+- [ChatGPT デスクトップ / Work での利用](docs/chatgpt.md)
+
 1. [Releases](../../releases) から `BveDevBridge.dll` と `BveDevBridge-<版>.mcpb` を取得します（自分でビルドする場合は「ビルド」を参照）。
 2. BVE を閉じ、`BveDevBridge.dll` を `C:\Users\Public\Documents\BveEx\2.0\Extensions\` に置きます。BveEX は拡張を既定で有効にするので、設定の変更は要りません。
 3. Claude デスクトップアプリの「設定 → 拡張機能」に `.mcpb` をドラッグして入れます。
