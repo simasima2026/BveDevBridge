@@ -30,7 +30,7 @@ Release の `.mcpb` は Claude デスクトップ用です。ChatGPT や Codex �
 }
 ```
 
-Plugin Creator を使わずに用意する場合は、[公式のローカルマーケットプレイス手順](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)も使えます。たとえばリポジトリ内の `plugins/bve-dev-bridge/` に `mcp.json` と `server/` を置き、同じ階層に `plugin.json`（`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"bve-dev-bridge","version":"0.6.3","description":"Local BVE development bridge"}`）を作ります。リポジトリ側の `.agents/plugins/marketplace.json` では、公式例のエントリの `name` を `bve-dev-bridge`、`source.path` を `./plugins/bve-dev-bridge` にします。ここでのリポジトリは手元の作業フォルダで、GitHub への公開は不要です。
+Plugin Creator を使わずに用意する場合は、[公式のローカルマーケットプレイス手順](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)も使えます。たとえばリポジトリ内の `plugins/bve-dev-bridge/` に `mcp.json` と `server/` を置き、同じ階層に `plugin.json`（`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"bve-dev-bridge","version":"0.6.4","description":"Local BVE development bridge"}`）を作ります。リポジトリ側の `.agents/plugins/marketplace.json` では、公式例のエントリの `name` を `bve-dev-bridge`、`source.path` を `./plugins/bve-dev-bridge` にします。ここでのリポジトリは手元の作業フォルダで、GitHub への公開は不要です。
 
 保存後にデスクトップアプリを再起動し、**Plugins Directory** で作ったローカルのマーケットプレイスからインストールします。同じ Windows PC で実行する **ローカル Work** を新規に開き、プラグインを選びます。BVE でシナリオを手動で開き、`bve_ping` に `ok: true` と `version` が返ることを確認してください。プラグインが見えない場合は、ローカル実行を選んでいるか、マーケットプレイスを再読込したか、ワークスペースの許可を確認します。
 

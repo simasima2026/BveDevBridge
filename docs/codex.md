@@ -5,7 +5,7 @@ BVE と同じ Windows PC 上で Codex のローカルセッションを使いま
 ## 1. BVE 側と Python を準備する
 
 1. BVE 6、BveEX、Python 3.8 以上を Windows に入れます。プロジェクトで確認済みの組み合わせは BVE 6.0.7554.619、BveEX 2.1、Python 3.11 です。Python の追加パッケージは不要です。
-2. BVE を閉じ、[Releases](https://github.com/simasima2026/BveDevBridge/releases) の `BveDevBridge.dll` を `C:\Users\Public\Documents\BveEx\2.0\Extensions\` に置きます。BveEX の置き場所を変えている場合は実際の拡張フォルダを使います。MCP と DLL の版番号は一致しない場合があります（例: MCP 0.6.3 に対して DLL 0.6.1）。
+2. BVE を閉じ、[Releases](https://github.com/simasima2026/BveDevBridge/releases) の DLL ZIP を展開し、`BveDevBridge.dll` を `C:\Users\Public\Documents\BveEx\2.0\Extensions\` に置きます。BveEX の置き場所を変えている場合は実際の拡張フォルダを使います。MCP と DLL の版番号は一致しない場合があります（例: MCP 0.6.4 に対して DLL 0.6.2）。
 3. 同じリリースの **Source code (zip)** を展開し、`bve_mcp.py` と `bve_cli.py` を同じフォルダに置きます。前者が後者を import します。以下は `C:\Users\Public\Documents\BveDevBridge\` の例です。スクリプトを普段置く場所としては、信頼できる利用者だけが書き込めるフォルダを選んでください。
 
 ## 2. Codex に登録する

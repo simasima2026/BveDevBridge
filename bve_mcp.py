@@ -17,7 +17,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bve_cli  # noqa: E402
 
-SERVER_INFO = {'name': 'bve-dev-bridge', 'version': '0.6.3'}
+SERVER_INFO = {'name': 'bve-dev-bridge', 'version': '0.6.4'}
 # Remote MCP calls are cut off at about 60 s, so no single tool call may wait longer than this.
 WAIT_CAP_S = 40.0
 PENDING_COMPARE = {'before': None}
@@ -922,6 +922,8 @@ def view_load(args):
 
 def positions(args, default_step):
     if isinstance(args.get('distances'), list) and args['distances']:
+        if len(args['distances']) > 40:
+            raise ToolError('OUT_OF_RANGE', 'Use 1-40 positions')
         points = []
         for v in args['distances']:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
@@ -932,7 +934,12 @@ def positions(args, default_step):
         stop = number(args, 'to_m', required=True)
         step = abs(number(args, 'step_m', default_step)) or default_step
         sign = 1 if stop >= start else -1
-        n = int(math.floor(abs(stop - start) / step + 1e-9)) + 1
+        span = abs(stop - start) / step
+        if not math.isfinite(span) or span >= 40:
+            raise ToolError('OUT_OF_RANGE', 'Use 1-40 positions')
+        n = int(math.floor(span + 1e-9)) + 1
+        if not 1 <= n <= 40:
+            raise ToolError('OUT_OF_RANGE', 'Use 1-40 positions')
         points = [start + sign * i * step for i in range(n)]
     if not 1 <= len(points) <= 40:
         raise ToolError('OUT_OF_RANGE', f'{len(points)} positions; use 1-40 (raise step_m or narrow the range)')

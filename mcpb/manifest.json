@@ -2,8 +2,8 @@
   "manifest_version": "0.2",
   "name": "bve-dev-bridge",
   "display_name": "BveDevBridge",
-  "version": "0.6.3",
-  "description": "BVE Trainsim 6 を AI から直接操作（シナリオ一覧と読込・起動、移動・ポーズ・再読込〈Mapのみ可、読込エラー自動判定〉、スクリーンショット〈ストラクチャ名ラベル〉、巡回一覧画像、自由視点とズーム、占有、メモリ監視、軌道・ストラクチャ情報、差分画像、視点の保存、時刻・光、信号、FPS測定、描画範囲拡大）。BveEX拡張 BveDevBridge.dll 0.6.1 以降が必要。127.0.0.1:10493/UDP のみ使用",
+  "version": "0.6.4",
+  "description": "BVE Trainsim 6 を AI から直接操作（シナリオ一覧と読込・起動、移動・ポーズ・再読込〈Mapのみ可、読込エラー自動判定〉、スクリーンショット〈ストラクチャ名ラベル〉、巡回一覧画像、自由視点とズーム、占有、メモリ監視、軌道・ストラクチャ情報、差分画像、視点の保存、時刻・光、信号、FPS測定、描画範囲拡大）。BveEX拡張 BveDevBridge.dll 0.6.2 以降が必要。DLL間UDPはループバック限定。AIサービスへ取得情報が送信される場合があります。",
   "author": {
     "name": "simao"
   },
@@ -156,10 +156,6 @@
     {
       "name": "bve_close",
       "description": "Close BVE (lease-aware, optional force)"
-    },
-    {
-      "name": "bve_install_dll",
-      "description": "Install a staged BveDevBridge.dll while BVE is closed"
     }
   ],
   "compatibility": {
