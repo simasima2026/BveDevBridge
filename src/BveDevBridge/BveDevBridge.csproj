@@ -9,6 +9,13 @@
     <!-- Mackoy.IInputDevice.dll and SlimDX.dll ship with BVE itself; they are referenced, never copied or redistributed. -->
     <BveDir Condition="'$(BveDir)' == ''">C:\Program Files\mackoy\BveTs6</BveDir>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Do not embed a developer's absolute PDB path in distributed binaries. -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/_/src/BveDevBridge</PathMap>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BveEx.PluginHost" Version="2.1.0" ExcludeAssets="runtime" />
     <!-- Shipped with BveEX (identical binary in BveEx\2.0); only compile against it. -->
