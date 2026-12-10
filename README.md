@@ -164,7 +164,7 @@ Release には DLL 単体ではなく `BveDevBridge.dll` と `LICENSE` のみを
 
 テスト（模擬 BVE を相手にした MCP・CLI のテスト）: `python -m unittest discover -s tests`
 
-## 実装上の注意
+## 実装上の注意(というか走り書きメモ)
 
 - 視点の変更は `ObjectDrawer.Draw` の前後だけ適用して戻す（BVE は毎フレーム視点を再計算するため）。パネル・補助表示は `VehiclePanel.Draw` / `AssistantSet.Draw` を自由視点中だけ省略。
 - ストラクチャは列車の周囲のブロックにしか作られない。自由視点が範囲外なら列車を移動する（`train_moved`）。後ろ向きは描画距離が短い。
