@@ -163,6 +163,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 	public PluginMain(PluginBuilder builder)
 		: base(builder)
 	{
+		ImageSafety.Initialize();
 		dispatcher = (Control)BveHacker.MainFormSource;
 		try
 		{

@@ -8,6 +8,8 @@
 
 Release の `.mcpb` は Claude デスクトップ用です。ChatGPT や Codex にはインストールしません。Web からローカル実行のスレッドを開ける構成でも、MCP が動く場所は Windows 側で、Web のカスタム MCP がローカル stdio に対応するわけではありません。
 
+画像の保存先を変更する場合は [画像保存先の設定](image-output.md) を参照してください。BVE プロセス側の設定です。
+
 ## ローカル Work: 自分の PC で試す
 
 1. [Codex の手順の準備部分](codex.md#1-bve-側と-python-を準備する)どおり、Windows の同じ PC に BVE、BveEX、`BveDevBridge.dll` と Python を用意します。

@@ -14,6 +14,17 @@ namespace BveDevBridge
         internal const long MaxPixels = 16_000_000;
         internal const long MaxSheetInputPixels = 32_000_000;
         internal const long MaxInputBytes = 32 * 1024 * 1024;
+
+        // Snapshot process-local configuration before accepting UDP requests.
+        private static readonly string configuredRoot;
+        private static readonly string defaultRoot;
+        static ImageSafety()
+        {
+            configuredRoot = Environment.GetEnvironmentVariable("BVE_DEV_BRIDGE_IMAGE_DIR");
+            defaultRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        }
+
+        internal static void Initialize() { }
         internal static void CheckSize(int width, int height, long limit = MaxPixels)
         {
             if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || (long)width * height > limit)
@@ -31,8 +42,25 @@ namespace BveDevBridge
             return full;
         }
 
-        private static string Root => LocalPath(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BveDevBridge", "images"));
+        private static string Root
+        {
+            get
+            {
+                // An invalid explicit setting fails closed; do not silently switch directories.
+                string configured = configuredRoot;
+                if (string.IsNullOrEmpty(configured))
+                {
+                    if (string.IsNullOrEmpty(defaultRoot))
+                        throw new BridgeException("BAD_REQUEST", "LocalApplicationData is unavailable");
+                    configured = Path.Combine(defaultRoot, "BveDevBridge", "images");
+                }
+                string full = LocalPath(configured);
+                if (string.Equals(full.TrimEnd('\\'), Path.GetPathRoot(full).TrimEnd('\\'),
+                    StringComparison.OrdinalIgnoreCase))
+                    throw new BridgeException("BAD_REQUEST", "Choose a dedicated image directory, not a drive root");
+                return full.TrimEnd('\\');
+            }
+        }
 
         internal static string OutputPath(string requested, string prefix, bool jpeg)
         {

@@ -59,13 +59,31 @@ Windows 専用です。
 
 MCP を使わない場合は、CLI を直接使えます。例: `bve-cli.cmd status`、`bve-cli.cmd goto 151500`。
 
-環境変数で場所を変えられます。
+環境変数で場所を変えられます。画像出力設定は BVE プロセス側、それ以外は MCP サーバー側の設定です。
 
 | 環境変数 | 既定 |
 |---|---|
 | `BVE_EXE` | `C:\Program Files\mackoy\BveTs6\BveTs.exe` |
 | `BVEEX_DIR` | `C:\Users\Public\Documents\BveEx` |
 | `BVE_DEV_BRIDGE_VIEWS` | `%LOCALAPPDATA%\BveDevBridge\views.json` |
+| `BVE_DEV_BRIDGE_IMAGE_DIR` | `%LOCALAPPDATA%\BveDevBridge\images`（DLL 0.6.2 以降） |
+
+### 画像の保存場所を変更する（任意）
+
+BVE を閉じ、Windows PowerShell でユーザー環境変数を設定します。例：
+
+```powershell
+[Environment]::SetEnvironmentVariable('BVE_DEV_BRIDGE_IMAGE_DIR', 'D:\BveQA\images', 'User')
+```
+
+BVE と、BVE を自動起動する AI クライアントを再起動してください。既存の PowerShell セッションから起動する場合は同じ値を `$env:BVE_DEV_BRIDGE_IMAGE_DIR` にも設定してください。既定値に戻すには次を実行して再起動します。
+
+```powershell
+[Environment]::SetEnvironmentVariable('BVE_DEV_BRIDGE_IMAGE_DIR', $null, 'User')
+Remove-Item Env:BVE_DEV_BRIDGE_IMAGE_DIR -ErrorAction SilentlyContinue
+```
+
+ローカル固定ドライブの専用ディレクトリを絶対パスで指定してください。ドライブ直下、UNC、ネットワークドライブ、リパースポイントを含むパスは不可です。既存ファイルの上書きや他ディレクトリへの保存はできません。不正な設定は画像操作時に拒否され、既定値へは自動で戻りません。UDP/MCP から保存先ディレクトリ設定を変更できません。詳細は [画像保存先の設定](docs/image-output.md) を参照してください.
 
 ## 使い方の例
 
@@ -84,7 +102,7 @@ MCP を使わない場合は、CLI を直接使えます。例: `bve-cli.cmd sta
 - MCP クライアントによっては、画像、絶対パス、作者名、ストラクチャ名、読込エラーなどが外部 AI サービスへ送信されます。未公開データや第三者の制作物の取り扱いに注意してください。シナリオの参照先等によっては OS がネットワーク共有へアクセスすることもあります。
 - リースは操作競合の防止用であり、認証・アクセス制御ではありません。
 - 通常の操作では制作データを編集しませんが、画像・設定の保存、BVE の起動・終了、DLL の入れ替えなどが可能です。
-- 画像出力は %LOCALAPPDATA%\BveDevBridge\images の直下に限定され、既存ファイルは上書きしません。UNC・リパースポイントを拒否します。CLI の screenshot --path もこの場所に限ります。画像は自動削除されないため、不要な画像は手動で削除してください。
+- 画像出力は BVE 起動時の利用者設定 `BVE_DEV_BRIDGE_IMAGE_DIR`（未設定時は `%LOCALAPPDATA%\BveDevBridge\images`）の直下に限定されます。既存ファイルは上書きせず、UNC・ネットワークドライブ・リパースポイントを拒否します。CLI の `screenshot --path` もその場所に限ります。画像は自動削除されないため、不要な画像は手動で削除してください。
 - bve_install_dll は既定で無効です。信頼済み DLL を自分でステージし、MCP サーバーの環境変数 BVE_DEV_BRIDGE_ENABLE_DLL_INSTALL=1 を設定して再起動した場合のみ使用できます。コピー時のハッシュ照合は配布元の真正性を証明しません。共有書き込み可能なフォルダに注意してください。
 - BVE の終了には OS 側の PID・実行ファイルの確認が必要です。応答がない場合やプロセス状態が不明な場合は手動で終了してください。BVE_EXE を実際の実行ファイルと一致させてください。
 - BVE や AI クライアントを管理者権限で実行しないでください。強制終了、DLL 入れ替え、未知の読込エラーの続行には利用者の明示的な承認が必要です。MCP の注釈や指示はクライアントによる承認を保証しません。
