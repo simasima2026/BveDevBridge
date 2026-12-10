@@ -47,6 +47,47 @@ class LifecycleTest(unittest.TestCase):
                 with self.assertRaises(bve_mcp.ToolError):
                     bve_mcp.install_dll({'version': '9.9.9'})
 
+    def test_unknown_process_refuses_close_and_install(self):
+        with mock.patch.object(bve_mcp, 'process_inventory', return_value=(bve_mcp.UNKNOWN, [])), \
+             mock.patch.object(bve_mcp, 'DLL_INSTALL_ENABLED', True), \
+             mock.patch.object(bve_mcp.subprocess, 'run') as run:
+            for fn, args in [(bve_mcp.close_bve, {'force': True}),
+                             (bve_mcp.install_dll, {'version': '9.9.9'})]:
+                with self.assertRaises(bve_mcp.ToolError) as cm:
+                    fn(args)
+                self.assertEqual(cm.exception.code, 'PROCESS_UNKNOWN')
+            run.assert_not_called()
+
+    def test_install_disabled(self):
+        with mock.patch.object(bve_mcp, 'DLL_INSTALL_ENABLED', False):
+            with self.assertRaises(bve_mcp.ToolError) as cm:
+                bve_mcp.install_dll({'version': '9.9.9'})
+            self.assertEqual(cm.exception.code, 'DISABLED')
+
+    def test_wrong_pid_refused(self):
+        row = {'ProcessId': 12, 'Name': 'BveTs.exe',
+               'ExecutablePath': bve_mcp.BVE_EXE, 'CreationDate': 'test'}
+        with mock.patch.object(bve_mcp, 'process_inventory', return_value=(bve_mcp.RUNNING, [row])), \
+             mock.patch.object(bve_mcp, 'ping_quiet', return_value={'pid': 99}), \
+             mock.patch.object(bve_mcp.subprocess, 'run') as run:
+            with self.assertRaises(bve_mcp.ToolError) as cm:
+                bve_mcp.close_bve({'force': True})
+            self.assertEqual(cm.exception.code, 'PROCESS_UNKNOWN')
+            run.assert_not_called()
+
+    def test_survey_limit_before_allocation(self):
+        for fn in (bve_mcp.survey, lambda args: bve_mcp.positions(args, 50)):
+            with self.assertRaises(bve_mcp.ToolError) as cm:
+                fn({'from_m': 0, 'to_m': 1e300, 'step_m': 1e-300})
+            self.assertEqual(cm.exception.code, 'OUT_OF_RANGE')
+
+    def test_annotations(self):
+        for tool in bve_mcp.TOOLS:
+            self.assertIn('readOnlyHint', tool['annotations'])
+            self.assertIn('destructiveHint', tool['annotations'])
+        if not bve_mcp.DLL_INSTALL_ENABLED:
+            self.assertNotIn('bve_install_dll', bve_mcp.TOOL_NAMES)
+
     def test_baseline_roundtrip(self):
         with tempfile.TemporaryDirectory() as d, \
              mock.patch.object(bve_mcp, 'BASELINE_FILE', os.path.join(d, 'b.json')):
