@@ -10,13 +10,13 @@ import bve_mcp  # noqa: E402
 
 class LifecycleTest(unittest.TestCase):
     def test_close_when_not_running(self):
-        with mock.patch.object(bve_mcp, 'bve_running', return_value=False):
+        with mock.patch.object(bve_mcp, 'process_inventory', return_value=(bve_mcp.STOPPED, [])):
             r = bve_mcp.close_bve({})
         self.assertTrue(r['closed'])
         self.assertFalse(r['was_running'])
 
     def test_close_respects_lease(self):
-        with mock.patch.object(bve_mcp, 'bve_running', return_value=True), \
+        with mock.patch.object(bve_mcp, 'process_inventory', return_value=(bve_mcp.RUNNING, [])), \
              mock.patch.object(bve_mcp, 'ping_quiet', return_value={'pid': 1, 'lease': {'owner': 'other'}}):
             with self.assertRaises(bve_mcp.ToolError) as cm:
                 bve_mcp.close_bve({'owner': 'me'})
@@ -33,7 +33,7 @@ class LifecycleTest(unittest.TestCase):
             with open(os.path.join(ext, 'BveDevBridge.dll'), 'wb') as f:
                 f.write(b'MZold')
             with mock.patch.object(bve_mcp, 'BVEEX_DIR', root), \
-                 mock.patch.object(bve_mcp, 'bve_running', return_value=False):
+                 mock.patch.object(bve_mcp, 'bve_running', return_value=bve_mcp.STOPPED), mock.patch.object(bve_mcp, 'DLL_INSTALL_ENABLED', True):
                 r = bve_mcp.install_dll({'version': '9.9.9'})
                 with open(os.path.join(ext, 'BveDevBridge.dll'), 'rb') as f:
                     self.assertEqual(f.read(), b'MZnew')
@@ -43,7 +43,7 @@ class LifecycleTest(unittest.TestCase):
                 with self.assertRaises(bve_mcp.ToolError):
                     bve_mcp.install_dll({'version': '../x'})
             with mock.patch.object(bve_mcp, 'BVEEX_DIR', root), \
-                 mock.patch.object(bve_mcp, 'bve_running', return_value=True):
+                 mock.patch.object(bve_mcp, 'bve_running', return_value=bve_mcp.RUNNING), mock.patch.object(bve_mcp, 'DLL_INSTALL_ENABLED', True):
                 with self.assertRaises(bve_mcp.ToolError):
                     bve_mcp.install_dll({'version': '9.9.9'})
 
