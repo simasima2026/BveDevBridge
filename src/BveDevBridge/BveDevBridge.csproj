@@ -5,7 +5,7 @@
     <LangVersion>10.0</LangVersion>
     <AssemblyTitle>BveDevBridge</AssemblyTitle>
     <Description>Local production-only BVE control bridge</Description>
-    <Version>0.6.1</Version>
+    <Version>0.6.2</Version>
     <!-- Mackoy.IInputDevice.dll and SlimDX.dll ship with BVE itself; they are referenced, never copied or redistributed. -->
     <BveDir Condition="'$(BveDir)' == ''">C:\Program Files\mackoy\BveTs6</BveDir>
   </PropertyGroup>

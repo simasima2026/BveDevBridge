@@ -76,7 +76,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 		};
 	}
 
-	internal const string BridgeVersion = "0.6.1";
+	internal const string BridgeVersion = "0.6.2";
 
 	private readonly BridgeDiagnostics diagnostics = BridgeDiagnostics.Open();
 
