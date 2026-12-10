@@ -263,10 +263,10 @@ namespace BveDevBridge
     {
         public static Dictionary<string, object> Compare(string before, string after, string outPath, int threshold)
         {
-            foreach (string p in new[] { before, after })
-                if (string.IsNullOrEmpty(p) || !Path.IsPathRooted(p) || !File.Exists(p))
-                    throw new BridgeException(BridgeException.Codes.NotFound, "Image not found: " + p);
-            Bitmap a0 = Load(before), b0 = Load(after);
+            long remaining = ImageSafety.MaxSheetInputPixels;
+            Bitmap a0 = ImageSafety.Read(before, ref remaining), b0;
+            try { b0 = ImageSafety.Read(after, ref remaining); }
+            catch { a0.Dispose(); throw; }
             // Shots of the same window taken at different max_width: scale the larger one down to the smaller.
             if (a0.Width != b0.Width || a0.Height != b0.Height)
             {
@@ -285,7 +285,7 @@ namespace BveDevBridge
             {
                 int w = a.Width, h = a.Height;
                 byte[] pa = Pixels(a), pb = Pixels(b);
-                var output = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+                using var output = new Bitmap(w, h, PixelFormat.Format24bppRgb);
                 byte[] po = new byte[w * h * 3];
                 int changed = 0, minX = w, minY = h, maxX = -1, maxY = -1;
                 const int cell = 32;
@@ -323,10 +323,7 @@ namespace BveDevBridge
                 {
                     if (maxX >= 0) g.DrawRectangle(pen, minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY));
                 }
-                string dir = Path.GetDirectoryName(outPath);
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                output.Save(outPath, outPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ImageFormat.Png : ImageFormat.Jpeg);
-                output.Dispose();
+                ImageSafety.Save(output, outPath, !outPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
                 return new Dictionary<string, object>
                 {
                     { "path", outPath }, { "width", w }, { "height", h }, { "threshold", threshold },
@@ -346,17 +343,6 @@ namespace BveDevBridge
                 g.DrawImage(src, 0, 0, w, h);
             }
             return dst;
-        }
-
-        private static Bitmap Load(string path)
-        {
-            using (var fs = File.OpenRead(path))
-            using (var img = Image.FromStream(fs))
-            {
-                var bmp = new Bitmap(img.Width, img.Height, PixelFormat.Format24bppRgb);
-                using (Graphics g = Graphics.FromImage(bmp)) g.DrawImage(img, 0, 0, img.Width, img.Height);
-                return bmp;
-            }
         }
 
         private static byte[] Pixels(Bitmap bmp)

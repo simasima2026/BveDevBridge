@@ -868,10 +868,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 			if (command == "diff")
 			{
 				string outPath = Get(arguments, "path") as string;
-				if (string.IsNullOrEmpty(outPath))
-				{
-					outPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "BveDevBridge", "diff_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".jpg");
-				}
+				outPath = ImageSafety.OutputPath(outPath, "diff", string.IsNullOrEmpty(outPath) || !outPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
 				int threshold = arguments.ContainsKey("threshold") ? Math.Max(1, Math.Min(255, (int)Number(arguments, "threshold"))) : 24;
 				response["diff"] = ImageDiff.Compare(Get(arguments, "before") as string, Get(arguments, "after") as string, outPath, threshold);
 				response["ok"] = true;
@@ -893,14 +890,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 					throw new BridgeException("BAD_REQUEST", "paths must be a list");
 				}
 				string outPath = Get(arguments, "path") as string;
-				if (string.IsNullOrEmpty(outPath))
-				{
-					outPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "BveDevBridge", "sheet_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".jpg");
-				}
-				else if (!System.IO.Path.IsPathRooted(outPath))
-				{
-					throw new BridgeException("BAD_REQUEST", "path must be absolute");
-				}
+				outPath = ImageSafety.OutputPath(outPath, "sheet", string.IsNullOrEmpty(outPath) || !outPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
 				response["sheet"] = FrameCapture.ContactSheet(Array.ConvertAll(paths, x => x as string), captions == null ? null : Array.ConvertAll(captions, x => x as string),
 					arguments.ContainsKey("columns") ? (int)Number(arguments, "columns") : 4,
 					arguments.ContainsKey("tile_width") ? (int)Number(arguments, "tile_width") : 480, outPath);
