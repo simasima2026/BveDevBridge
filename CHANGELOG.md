@@ -1,0 +1,30 @@
+# 変更履歴
+
+## 0.6.3（MCP のみ）
+- 起動直後の読込エラー判定を `bve_wait_ready` 側でも行うようにした。BVE の起動から読込までは 3〜4 分かかり、ダイアログは `bve_open_scenario` が返った後に出るため
+- BVE をジョブから切り離して起動する。MCP サーバーが再起動・更新されても BVE が道連れで終了しないように
+- 実機確認：`bve_close`（通常終了）、`bve_install_dll`（「インストール済み」の判定）、再読込時の `known` 自動続行は合格
+
+## 0.6.2（MCP のみ。DLL は 0.6.1 のまま）
+- `bve_close`：BVE を閉じる（ウィンドウを閉じるのと同じ）。他の owner が占有中なら LOCKED。閉じないとき `force=true` で強制終了
+- `bve_install_dll(version)`：BVE を閉じた状態で `<BveEX フォルダ>\BveDevBridgeCli\pending_<version>\BveDevBridge.dll` を Extensions に入れる。入れ替える前の DLL は `backup_before_<version>_<日時>` に保存する
+- 読込エラーの基準をこの PC に保存（`%LOCALAPPDATA%\BveDevBridge\load_baselines.json`）。BVE を起動し直した直後でも、既知のエラーだけなら `bve_open_scenario(auto_continue=known)` で自動続行する
+
+## 0.6.1（2026-12-10 実機確認後の修正）
+- 読込エラーの基準登録を修正：BveEX の ScenarioCreated はエラーダイアログより**前**に来るため、そこで基準登録せず、続行（自動・コマンド・手動）またはダイアログなしで読み込み完了した時点で登録。中止・シナリオ終了なら登録しない
+- 同じ原因で `bve_reload(auto_continue=known)` の方針が消えて `never` 扱いになっていた不具合を修正
+- 待ち時間の上限を 40 秒に（リモート MCP 呼び出しは約 60 秒で切れるため）。既定は 35 秒
+- `bve_reload(compare=true)` が読込中に返った場合、次の `bve_wait_ready` で差分画像を返す
+- `bve_diff` は縦横比が同じなら解像度の違う画像を自動で縮小して比較
+- `bve_fcam` で列車を動かしたとき、`camera_from_train_m` を移動後の位置で返す
+- `bve_track` の他軌道を近い順に `max_tracks`（既定 40）件まで。自軌道と完全に重なる軌道は `on_own_track_keys` にキーだけ列挙
+
+## 0.6.0 以前
+- 0.6.0 差分画像、視点の保存、時刻・光の一時変更、信号・閉そく、FPS 測定、描画範囲の一時拡大
+- 0.5.1 シナリオ一覧とスクリプトからのシナリオ読込（起動も）
+- 0.5.0 読込エラーの取得と自動続行、メモリ表示、占有（リース）、巡回一覧画像、ストラクチャ名ラベル
+- 0.4.0 自由視点 `fcam`、ズーム、Map のみ再読込、再読込で視点保持
+- 0.3.1（別セッション）UDP 受信の専用スレッド化、診断ログ、再読込を `LoadScenario` に変更
+- 0.3 MCP 化、スクリーンショット、描画完了検知、再読込、カメラ、駅・相対移動、軌道・ストラクチャ情報、エラーコード
+- 0.2 ポーズ中も応答（UI タイマー）、`pause`
+- 0.1 距離程移動（UDP、Tick 処理）

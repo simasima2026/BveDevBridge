@@ -1,0 +1,178 @@
+{
+  "manifest_version": "0.2",
+  "name": "bve-dev-bridge",
+  "display_name": "BveDevBridge",
+  "version": "0.6.3",
+  "description": "BVE Trainsim 6 を AI から直接操作（シナリオ一覧と読込・起動、移動・ポーズ・再読込〈Mapのみ可、読込エラー自動判定〉、スクリーンショット〈ストラクチャ名ラベル〉、巡回一覧画像、自由視点とズーム、占有、メモリ監視、軌道・ストラクチャ情報、差分画像、視点の保存、時刻・光、信号、FPS測定、描画範囲拡大）。BveEX拡張 BveDevBridge.dll 0.6.1 以降が必要。127.0.0.1:10493/UDP のみ使用",
+  "author": {
+    "name": "simao"
+  },
+  "server": {
+    "type": "python",
+    "entry_point": "server/bve_mcp.py",
+    "mcp_config": {
+      "command": "python",
+      "args": [
+        "${__dirname}/server/bve_mcp.py"
+      ],
+      "env": {
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "bve_ping",
+      "description": "疎通・シナリオ有無・リース・メモリ"
+    },
+    {
+      "name": "bve_status",
+      "description": "距離程・速度・ポーズ・時刻・フレーム・視点・リース"
+    },
+    {
+      "name": "bve_goto",
+      "description": "距離程／相対／駅名で移動し描画更新を待つ"
+    },
+    {
+      "name": "bve_speed",
+      "description": "速度設定"
+    },
+    {
+      "name": "bve_pause",
+      "description": "ポーズ／再開"
+    },
+    {
+      "name": "bve_screenshot",
+      "description": "描画バッファから直接撮影（ストラクチャ名ラベル可）"
+    },
+    {
+      "name": "bve_camera",
+      "description": "運転台視点からのオフセットとズーム"
+    },
+    {
+      "name": "bve_fcam",
+      "description": "運転台なしの自由視点（距離程・他軌道基準・向き・ズーム）"
+    },
+    {
+      "name": "bve_reload",
+      "description": "再読込（位置・視点保持、Mapのみ可、読込エラー自動判定）"
+    },
+    {
+      "name": "bve_wait_ready",
+      "description": "読込完了待ち"
+    },
+    {
+      "name": "bve_stations",
+      "description": "停車場一覧"
+    },
+    {
+      "name": "bve_track",
+      "description": "曲線・勾配・他軌道"
+    },
+    {
+      "name": "bve_structures",
+      "description": "範囲内のストラクチャ・リピーター"
+    },
+    {
+      "name": "bve_claim",
+      "description": "BVEの占有"
+    },
+    {
+      "name": "bve_release",
+      "description": "占有の解除"
+    },
+    {
+      "name": "bve_load_errors",
+      "description": "読込エラー一覧と新規エラー"
+    },
+    {
+      "name": "bve_load_dialog",
+      "description": "読込エラー画面の続行／中止"
+    },
+    {
+      "name": "bve_load_policy",
+      "description": "手動読込時のエラー画面の既定方針"
+    },
+    {
+      "name": "bve_memory",
+      "description": "メモリとOOM危険度、読込履歴"
+    },
+    {
+      "name": "bve_survey",
+      "description": "区間巡回の一覧画像"
+    },
+    {
+      "name": "bve_scenarios",
+      "description": "シナリオ一覧（ファイルから直接）"
+    },
+    {
+      "name": "bve_open_scenario",
+      "description": "シナリオを開く（未起動ならBVEを起動）"
+    },
+    {
+      "name": "bve_diff",
+      "description": "同じ視点の2枚の差分画像"
+    },
+    {
+      "name": "bve_view_save",
+      "description": "視点を名前付きで保存"
+    },
+    {
+      "name": "bve_view_load",
+      "description": "保存した視点を呼び出す"
+    },
+    {
+      "name": "bve_view_list",
+      "description": "保存した視点の一覧"
+    },
+    {
+      "name": "bve_view_delete",
+      "description": "保存した視点を削除"
+    },
+    {
+      "name": "bve_time",
+      "description": "ゲーム内時刻を変更"
+    },
+    {
+      "name": "bve_light",
+      "description": "光を一時的に夜・夕方などへ"
+    },
+    {
+      "name": "bve_draw_range",
+      "description": "描画ブロックを一時的に前後へ拡大"
+    },
+    {
+      "name": "bve_signals",
+      "description": "閉そく・信号・ATSパネル値"
+    },
+    {
+      "name": "bve_perf",
+      "description": "フレームレート"
+    },
+    {
+      "name": "bve_perf_survey",
+      "description": "区間ごとのフレームレート測定"
+    },
+    {
+      "name": "bve_close",
+      "description": "Close BVE (lease-aware, optional force)"
+    },
+    {
+      "name": "bve_install_dll",
+      "description": "Install a staged BveDevBridge.dll while BVE is closed"
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "win32"
+    ],
+    "runtimes": {
+      "python": ">=3.8"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/simasima2026/BveDevBridge"
+  },
+  "license": "MIT"
+}
