@@ -39,7 +39,9 @@ class CliTests(unittest.TestCase):
             server.bind(('127.0.0.1',0))
             with patch.object(bve_cli,'PORT',server.getsockname()[1]),contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(bve_cli.main(['--timeout','0.1','status']),2)
-            self.assertFalse(json.loads(out.getvalue())['ok'])
+            result = json.loads(out.getvalue())
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['code'], 'TIMEOUT')
     def test_range(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(bve_cli.main(['speed','501']),2)

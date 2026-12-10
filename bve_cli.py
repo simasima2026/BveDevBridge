@@ -41,7 +41,8 @@ def request(command, timeout=3.0, **fields):
                 reply = json.loads(sock.recv(65535))
             except (ValueError, UnicodeError):
                 continue
-            except (TimeoutError, ConnectionRefusedError, ConnectionResetError) as exc:
+            # socket.timeout is not an alias of TimeoutError before Python 3.10.
+            except (socket.timeout, TimeoutError, ConnectionRefusedError, ConnectionResetError) as exc:
                 raise TimeoutError('No reply from BveDevBridge; execution state unknown. Check BVE and retry status.') from exc
             if isinstance(reply, dict) and reply.get('id') == token and reply.get('protocol') == 1:
                 return reply
