@@ -55,7 +55,7 @@ namespace BveDevBridge
                     { "headroom_mb", Environment.Is64BitProcess ? (object)null : headroom },
                     { "process_64bit", Environment.Is64BitProcess },
                     { "large_address_aware", largeAddressAware },
-                    { "risk", Environment.Is64BitProcess ? "low" : headroom < 400 ? "high" : headroom < 900 ? "medium" : "low" },
+                    { "risk", Environment.Is64BitProcess ? "unknown" : headroom < 400 ? "high" : headroom < 900 ? "medium" : "low" },
                     { "gc_heap_mb", GC.GetTotalMemory(false) >> 20 },
                 };
             }
