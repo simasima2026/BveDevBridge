@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace BveDevBridge
 {
@@ -61,6 +62,28 @@ namespace BveDevBridge
             }
         }
 
+        /// <summary>Everything <see cref="Snapshot"/> has, plus peaks, handle and thread counts. Used by the memory snapshots.</summary>
+        public Dictionary<string, object> Detailed()
+        {
+            Dictionary<string, object> d = Snapshot();
+            lock (gate)
+            {
+                // Private bytes are the committed memory that belongs to this process alone (what Windows calls "commit size").
+                d["private_peak_mb"] = process.PeakPagedMemorySize64 >> 20;
+                d["working_set_peak_mb"] = process.PeakWorkingSet64 >> 20;
+                d["virtual_peak_mb"] = process.PeakVirtualMemorySize64 >> 20;
+                d["paged_pool_kb"] = process.PagedSystemMemorySize64 >> 10;
+                d["nonpaged_pool_kb"] = process.NonpagedSystemMemorySize64 >> 10;
+                d["threads"] = process.Threads.Count;
+                d["handles"] = process.HandleCount;
+                d["gdi_objects"] = GetGuiResources(process.Handle, 0);
+                d["user_objects"] = GetGuiResources(process.Handle, 1);
+            }
+            return d;
+        }
+
+        [DllImport("user32")] private static extern int GetGuiResources(IntPtr process, int kind);
+
         public void LoadStarted(string scenario, bool isReload, bool structuresSkipped)
         {
             var before = Snapshot();
@@ -77,7 +100,7 @@ namespace BveDevBridge
             }
         }
 
-        public void LoadFinished(int errorCount)
+        public void LoadFinished(int errorCount, Dictionary<string, object> extra = null)
         {
             var after = Snapshot();
             lock (gate)
@@ -88,6 +111,7 @@ namespace BveDevBridge
                 current["virtual_mb_after"] = after["virtual_mb"];
                 current["private_mb_after"] = after["private_mb"];
                 current["headroom_mb_after"] = after["headroom_mb"];
+                if (extra != null) foreach (KeyValuePair<string, object> kv in extra) current[kv.Key] = kv.Value;
                 loads.Add(current);
                 if (loads.Count > 12) loads.RemoveAt(0);
                 current = null;

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The parts of the profiler that need neither BVE nor Direct3D. -->
+    <Compile Include="../../src/BveDevBridge/BridgeException.cs" Link="BridgeException.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/D3D9Stubs.cs" Link="D3D9Stubs.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/FastAccess.cs" Link="FastAccess.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/ProfileFiles.cs" Link="ProfileFiles.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/Statistics.cs" Link="Statistics.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/Table.cs" Link="Table.cs" />
+  </ItemGroup>
+</Project>

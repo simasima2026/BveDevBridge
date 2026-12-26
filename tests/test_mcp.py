@@ -13,7 +13,7 @@ PNG_1PX = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlE
 
 
 class MockBridge:
-    """Simulates BveDevBridge 0.3.0 over UDP: frames advance on every request."""
+    """Simulates BveDevBridge over UDP: frames advance on every request."""
 
     def __init__(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -27,6 +27,10 @@ class MockBridge:
         self.shot = None
         self.reload_polls = 0
         self.dialog_open = False
+        self.fail_goto = False
+        self.old_dll = False
+        self.profiling = False
+        self.counter_polls = 0
         self.stop = False
         self.tmp = tempfile.mkdtemp()
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -58,6 +62,8 @@ class MockBridge:
                     return dict(ok=True, scenario=True, last_restore=dict(ok=True, distance_m=self.location))
                 return None  # "busy loading": no reply
             return dict(ok=True, scenario=True)
+        if cmd == 'goto' and self.fail_goto:
+            return dict(ok=False, code='LOCKED', error='in use')
         if cmd == 'goto':
             if 'station' in req:
                 if req['station'] == 'nowhere':
@@ -82,7 +88,9 @@ class MockBridge:
                 f.write(PNG_1PX)
             return dict(ok=True, diff=dict(path=path, changed_percent=1.5))
         if cmd == 'perf':
-            return dict(ok=True, perf=dict(fps=60.0 - self.location / 1000.0, frames=60))
+            return dict(ok=True, perf=dict(fps=60.0 - self.location / 1000.0, frames=60, frame_ms_mean=20.0))
+        if cmd.startswith(('profile_', 'resource_', 'memory_', 'system_')):
+            return self.profiler(cmd, req)
         if cmd in ('time', 'light', 'draw_range', 'signals'):
             return dict(ok=True, echo=req)
         if cmd == 'camera':
@@ -109,6 +117,29 @@ class MockBridge:
         return dict(ok=True, distance_m=self.location, speed_kmh=0, paused=False,
                     camera=dict(mode='free', distance_m=151500, x_m=5, y_m=12, yaw_deg=30, pitch_deg=10, zoom=2,
                                 track=None, hide_panel=True, hide_overlays=True))
+
+    def profiler(self, cmd, req):
+        if self.old_dll:
+            return dict(ok=False, code='UNSUPPORTED_COMMAND', error='Unsupported command: ' + cmd, version='0.6.2')
+        measured = dict(fps=10.0, frames=20, frame_ms=dict(mean=100.0, median=90.0, p95=150.0, p99=200.0, max=210.0),
+                        cpu_side_ms=dict(main_draw=dict(mean=95.0), structures=dict(mean=80.0)),
+                        per_frame=dict(direct3d_draw_calls=dict(mean=self.location, max=9999), triangles=dict(mean=5e5, max=6e5)),
+                        gc=dict(gen2=1))
+        if cmd == 'profile_start':
+            self.profiling = True
+            return dict(ok=True, profile=dict(setup_ms=12.5))
+        if cmd == 'profile_cut':
+            return dict(ok=True, profile=measured)
+        if cmd == 'profile_stop':
+            self.profiling = False
+            return dict(ok=True, running=False, profile=measured, files={'summary.json': 'x'})
+        if cmd == 'profile_report':
+            return dict(ok=True, **{req['section']: [dict(name='a', top=req['top'])]})
+        if cmd == 'system_counters':
+            self.counter_polls += 1
+            running = self.counter_polls % 3 != 0
+            return dict(ok=True, running=running, counters=None if running else dict(gpu_engine_percent={'3D': 40.0}))
+        return dict(ok=True, echo=req)
 
     def close(self):
         self.stop = True
@@ -152,7 +183,9 @@ class McpTests(unittest.TestCase):
                   'bve_reload', 'bve_wait_ready', 'bve_stations', 'bve_track', 'bve_structures', 'bve_fcam',
                   'bve_claim', 'bve_release', 'bve_load_errors', 'bve_load_dialog', 'bve_load_policy', 'bve_memory', 'bve_survey', 'bve_scenarios', 'bve_open_scenario',
                   'bve_diff', 'bve_view_save', 'bve_view_load', 'bve_view_list', 'bve_view_delete', 'bve_time', 'bve_light',
-                  'bve_draw_range', 'bve_signals', 'bve_perf', 'bve_perf_survey']:
+                  'bve_draw_range', 'bve_signals', 'bve_perf', 'bve_perf_survey',
+                  'bve_render_profile', 'bve_profile_start', 'bve_profile_stop', 'bve_profile_report',
+                  'bve_resource_stats', 'bve_memory_snapshot', 'bve_memory_diff']:
             self.assertIn(n, names)
         self.assertEqual(out[3]['error']['code'], -32602)
         self.assertEqual(out[4]['error']['code'], -32601)
@@ -299,6 +332,68 @@ class McpTests(unittest.TestCase):
         r = out[10]['result']['structuredContent']
         self.assertEqual([x['distance_m'] for x in r['rows']], [1000, 2000, 3000])
         self.assertEqual(r['slowest'][0]['distance_m'], 3000)
+
+    def test_perf_survey_with_detail_uses_one_profile(self):
+        out = session(self.bridge.port, [('bve_perf_survey', {'distances': [1000, 2000], 'settle_s': 0.3, 'window_s': 0.3,
+                                                              'detail': 'block', 'owner': 'me'})])
+        r = out[10]['result']['structuredContent']
+        self.assertEqual([(x['distance_m'], x['direct3d_draw_calls'], x['frame_ms_p99']) for x in r['rows']],
+                         [(1000, 1000, 200.0), (2000, 2000, 200.0)])
+        self.assertEqual((r['rows'][0]['private_mb'], r['rows'][0]['main_draw_ms']), (None, 95.0))
+        self.assertEqual(r['not_measured'], [])
+        commands = [q['command'] for q in self.bridge.requests]
+        self.assertEqual((commands.count('profile_start'), commands.count('profile_cut'), commands.count('profile_stop')), (1, 4, 1))
+        self.assertTrue(all(q.get('owner') == 'me' for q in self.bridge.requests))
+
+    def test_perf_survey_stops_the_profile_after_an_error(self):
+        self.bridge.fail_goto = True
+        out = session(self.bridge.port, [('bve_perf_survey', {'distances': [1000], 'settle_s': 0.3, 'window_s': 0.3, 'detail': 'frame'})])
+        self.assertFalse(out[10]['result']['structuredContent']['rows'][0]['ok'])
+        self.assertFalse(self.bridge.profiling)
+
+    def test_render_profile_reports_overhead_and_rankings(self):
+        out = session(self.bridge.port, [('bve_render_profile', {'seconds': 1, 'compare_overhead': True, 'top': 3, 'label': '熊谷'}),
+                                         ('bve_render_profile', {'detail': 'frame', 'seconds': 1}),
+                                         ('bve_render_profile', {'detail': 'everything'}),
+                                         ('bve_render_profile', {'seconds': 60})])
+        r = out[10]['result']['structuredContent']
+        self.assertEqual((r['models'], r['blocks']), ([dict(name='a', top=3)],) * 2)
+        self.assertEqual(r['system_counters'], {'gpu_engine_percent': {'3D': 40.0}})
+        self.assertEqual((r['overhead']['frame_ms_on'], r['overhead']['added_ms'], r['overhead']['added_percent']), (100.0, 80.0, 400.0))
+        start = [q for q in self.bridge.requests if q['command'] == 'profile_start'][0]
+        self.assertEqual((start['detail'], start['label']), ('model', '熊谷'))
+        plain = out[11]['result']['structuredContent']
+        self.assertNotIn('models', plain)
+        self.assertNotIn('overhead', plain)
+        self.assertEqual(out[12]['result']['structuredContent']['code'], 'BAD_ARGUMENT')
+        self.assertEqual(out[13]['result']['structuredContent']['code'], 'OUT_OF_RANGE')
+        self.assertFalse(self.bridge.profiling)
+
+    def test_profiler_commands_and_old_dll(self):
+        calls = [('bve_profile_start', {'detail': 'block', 'max_seconds': 5, 'label': 'x'}),
+                 ('bve_profile_stop', {}),
+                 ('bve_profile_report', {'section': 'models', 'sort': 'triangles_per_frame', 'top': 5}),
+                 ('bve_resource_stats', {'kind': 'textures', 'find_duplicates_ms': 500, 'export': True}),
+                 ('bve_memory_snapshot', {'label': 'a', 'resources': True, 'counters': False}),
+                 ('bve_memory_diff', {}),
+                 ('bve_memory_diff', {'from': 1, 'to': 2}),
+                 ('bve_memory_diff', {'from': 1}),
+                 ('bve_resource_stats', {'kind': 'sounds'})]
+        out = session(self.bridge.port, calls)
+        sent = [q for q in self.bridge.requests]
+        self.assertEqual([q['command'] for q in sent], ['profile_start', 'profile_stop', 'profile_report', 'resource_stats',
+                                                        'memory_snapshot', 'memory_snapshots', 'memory_diff'])
+        self.assertEqual((sent[2]['section'], sent[2]['sort'], sent[2]['top']), ('models', 'triangles_per_frame', 5))
+        self.assertEqual((sent[3]['kind'], sent[3]['hash_budget_ms'], sent[3]['export']), ('textures', 500, True))
+        self.assertEqual((sent[4]['label'], sent[4]['resources']), ('a', True))
+        self.assertEqual((sent[6]['from'], sent[6]['to']), (1, 2))
+        self.assertEqual([out[i]['result']['structuredContent']['code'] for i in (17, 18)], ['BAD_ARGUMENT'] * 2)
+        self.bridge.old_dll = True
+        out = session(self.bridge.port, [('bve_memory_diff', {}), ('bve_render_profile', {'seconds': 1})])
+        for i in (10, 11):
+            r = out[i]['result']
+            self.assertTrue(r['isError'])
+            self.assertIn('0.7.0', r['structuredContent']['hint'])
 
     def test_reload_compare_returns_diff(self):
         out = session(self.bridge.port, [('bve_reload', {'compare': True, 'structures': False, 'wait_s': 20})])

@@ -2,10 +2,11 @@
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <PlatformTarget>AnyCPU</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>10.0</LangVersion>
     <AssemblyTitle>BveDevBridge</AssemblyTitle>
     <Description>Local production-only BVE control bridge</Description>
-    <Version>0.6.2</Version>
+    <Version>0.7.0</Version>
     <!-- Mackoy.IInputDevice.dll and SlimDX.dll ship with BVE itself; they are referenced, never copied or redistributed. -->
     <BveDir Condition="'$(BveDir)' == ''">C:\Program Files\mackoy\BveTs6</BveDir>
   </PropertyGroup>
@@ -20,6 +21,8 @@
     <PackageReference Include="BveEx.PluginHost" Version="2.1.0" ExcludeAssets="runtime" />
     <!-- Shipped with BveEX (identical binary in BveEx\2.0); only compile against it. -->
     <PackageReference Include="ObjectiveHarmonyPatch" Version="1.1.0" ExcludeAssets="runtime" />
+    <!-- Also shipped with BveEX (0Harmony.dll 2.3.3). Used directly by the profiler, whose hooks must not allocate. -->
+    <PackageReference Include="Lib.Harmony" Version="2.3.3" ExcludeAssets="runtime" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />

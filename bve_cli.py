@@ -140,6 +140,30 @@ def main(argv=None):
     sg.add_argument('--ahead', type=int, default=5)
     pf = sub.add_parser('perf')
     pf.add_argument('--window', type=finite, default=2.0)
+    pr = sub.add_parser('profile', help='rendering profile (bridge 0.7.0+)')
+    pr.add_argument('action', choices=['start', 'cut', 'stop', 'report'])
+    pr.add_argument('--detail', choices=['frame', 'block', 'model'], default='frame')
+    pr.add_argument('--max-seconds', type=finite, default=60.0)
+    pr.add_argument('--max-frames', type=int, default=3600)
+    pr.add_argument('--label')
+    pr.add_argument('--section', choices=['summary', 'models', 'blocks'], default='summary')
+    pr.add_argument('--sort')
+    pr.add_argument('--top', type=int, default=15)
+    rs = sub.add_parser('resources', help='models, meshes, textures and 25 m blocks (bridge 0.7.0+)')
+    rs.add_argument('kind', nargs='?', choices=['summary', 'models', 'blocks', 'textures'], default='summary')
+    rs.add_argument('--sort')
+    rs.add_argument('--top', type=int, default=15)
+    rs.add_argument('--from', dest='from_m', type=finite)
+    rs.add_argument('--to', dest='to_m', type=finite)
+    rs.add_argument('--find-duplicates-ms', type=finite, default=0.0)
+    rs.add_argument('--export', action='store_true')
+    ms = sub.add_parser('memory-snapshot', help='record memory under a label (bridge 0.7.0+)')
+    ms.add_argument('label', nargs='?', default='')
+    ms.add_argument('--resources', action='store_true')
+    md = sub.add_parser('memory-diff', help='compare two snapshots, or list them (bridge 0.7.0+)')
+    md.add_argument('before', type=int, nargs='?')
+    md.add_argument('after', type=int, nargs='?')
+    sub.add_parser('system-counters', help='.NET and GPU counters of Windows (bridge 0.7.0+); call twice')
     df = sub.add_parser('diff')
     df.add_argument('before')
     df.add_argument('after')
@@ -211,6 +235,31 @@ def main(argv=None):
             fields = dict(ahead=args.ahead)
         elif command == 'perf':
             fields = dict(window_s=args.window)
+        elif command == 'profile':
+            command = 'profile_' + args.action
+            if args.action == 'start':
+                fields = dict(detail=args.detail, max_seconds=args.max_seconds, max_frames=args.max_frames)
+                if args.label:
+                    fields['label'] = args.label
+            elif args.action == 'report':
+                fields = dict(section=args.section, top=args.top)
+                if args.sort:
+                    fields['sort'] = args.sort
+        elif command == 'resources':
+            command = 'resource_stats'
+            fields = dict(kind=args.kind, top=args.top, export=args.export, hash_budget_ms=args.find_duplicates_ms)
+            for key in ('sort', 'from_m', 'to_m'):
+                if getattr(args, key) is not None:
+                    fields[key] = getattr(args, key)
+        elif command == 'memory-snapshot':
+            command, fields = 'memory_snapshot', dict(label=args.label, resources=args.resources)
+        elif command == 'memory-diff':
+            if (args.before is None) != (args.after is None):
+                raise ValueError('give two snapshot ids, or none to list them')
+            command = 'memory_snapshots' if args.before is None else 'memory_diff'
+            fields = {} if args.before is None else {'from': args.before, 'to': args.after}
+        elif command == 'system-counters':
+            command = 'system_counters'
         elif command == 'diff':
             fields = dict(before=os.path.abspath(args.before), after=os.path.abspath(args.after), threshold=args.threshold)
         elif command == 'open':

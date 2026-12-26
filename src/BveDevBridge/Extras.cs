@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using BveDevBridge.Profiling;
 using BveTypes.ClassWrappers;
 
 namespace BveDevBridge
@@ -15,11 +16,25 @@ namespace BveDevBridge
     internal sealed class PerfMonitor
     {
         private readonly long[] stamps = new long[600];
+        private readonly long[] objectTicks = new long[600];
+        private readonly int[] gen2 = new int[600];
         private int count, next;
+        private long objectsStart, objectsSum;
+
+        public void ObjectsBegin() => objectsStart = Stopwatch.GetTimestamp();
+
+        public void ObjectsEnd()
+        {
+            if (objectsStart != 0) objectsSum += Stopwatch.GetTimestamp() - objectsStart;
+            objectsStart = 0;
+        }
 
         public void OnFrame()
         {
             stamps[next] = Stopwatch.GetTimestamp();
+            objectTicks[next] = objectsSum;
+            objectsSum = 0;
+            gen2[next] = GC.CollectionCount(2);
             next = (next + 1) % stamps.Length;
             if (count < stamps.Length) count++;
         }
@@ -27,14 +42,25 @@ namespace BveDevBridge
         public Dictionary<string, object> Describe(double windowSeconds)
         {
             var intervals = new List<double>();
+            var objects = new List<double>();
+            int collections = 0;
+            double slowestWithGen2 = 0;
             long now = Stopwatch.GetTimestamp();
             long limit = now - (long)(windowSeconds * Stopwatch.Frequency);
             for (int i = 1; i < count; i++)
             {
-                long a = stamps[(next - i + stamps.Length) % stamps.Length];
-                long b = stamps[(next - i - 1 + stamps.Length) % stamps.Length];
+                int at = (next - i + stamps.Length) % stamps.Length, before = (next - i - 1 + stamps.Length) % stamps.Length;
+                long a = stamps[at];
+                long b = stamps[before];
                 if (b < limit) break;
-                intervals.Add((a - b) * 1000.0 / Stopwatch.Frequency);
+                double ms = (a - b) * 1000.0 / Stopwatch.Frequency;
+                intervals.Add(ms);
+                objects.Add(objectTicks[at] * 1000.0 / Stopwatch.Frequency);
+                if (gen2[at] != gen2[before])
+                {
+                    collections += gen2[at] - gen2[before];
+                    slowestWithGen2 = Math.Max(slowestWithGen2, ms);
+                }
             }
             var d = new Dictionary<string, object> { { "window_s", windowSeconds }, { "frames", intervals.Count } };
             if (intervals.Count == 0)
@@ -48,6 +74,12 @@ namespace BveDevBridge
             d["frame_ms_mean"] = Math.Round(mean, 2);
             d["frame_ms_p95"] = Math.Round(intervals[(int)Math.Min(intervals.Count - 1, Math.Floor(intervals.Count * 0.95))], 2);
             d["frame_ms_max"] = Math.Round(intervals[intervals.Count - 1], 2);
+            double[] sorted = intervals.ToArray();
+            d["frame_ms_median"] = Math.Round(Statistics.Percentile(sorted, 50), 2);
+            d["frame_ms_p99"] = Math.Round(Statistics.Percentile(sorted, 99), 2);
+            d["objects_ms_mean"] = Math.Round(objects.Average(), 2); // CPU side of ObjectDrawer.Draw, not GPU time
+            d["gen2_collections"] = collections;
+            if (collections > 0) d["frame_ms_max_with_gen2"] = Math.Round(slowestWithGen2, 2);
             d["last_frame_age_ms"] = Math.Round((now - stamps[(next - 1 + stamps.Length) % stamps.Length]) * 1000.0 / Stopwatch.Frequency, 1);
             return d;
         }

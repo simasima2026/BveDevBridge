@@ -48,6 +48,24 @@ class CliTests(unittest.TestCase):
     def test_legacy_status_unsupported(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(bve_cli.main(['--legacy','status']),2)
+    def test_profiler_fields(self):
+        cases = [
+            (['profile', 'start', '--detail', 'model', '--label', 'a'], 'profile_start', dict(detail='model', max_seconds=60.0, max_frames=3600, label='a')),
+            (['profile', 'stop'], 'profile_stop', {}),
+            (['profile', 'report', '--section', 'blocks', '--top', '3'], 'profile_report', dict(section='blocks', top=3)),
+            (['resources', 'blocks', '--from', '100', '--to', '200'], 'resource_stats',
+             dict(kind='blocks', top=15, export=False, hash_budget_ms=0.0, from_m=100.0, to_m=200.0)),
+            (['memory-snapshot', 'x', '--resources'], 'memory_snapshot', dict(label='x', resources=True)),
+            (['memory-diff'], 'memory_snapshots', {}),
+            (['memory-diff', '1', '2'], 'memory_diff', {'from': 1, 'to': 2}),
+            (['system-counters'], 'system_counters', {}),
+        ]
+        for argv, command, fields in cases:
+            with patch.object(bve_cli, 'request', return_value=dict(ok=True)) as sent, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bve_cli.main(argv), 0)
+            sent.assert_called_once_with(command, timeout=3.0, **fields)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bve_cli.main(['memory-diff', '1']), 2)
     def test_pause_fields(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
             server.bind(('127.0.0.1', 0)); server.settimeout(2)

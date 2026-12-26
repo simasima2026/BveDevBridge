@@ -19,7 +19,7 @@ using TypeWrapping;
 namespace BveDevBridge;
 
 [Plugin(PluginType.Extension)]
-public sealed class PluginMain : AssemblyPluginBase, IExtension
+public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 {
 	private sealed class PingSnapshot
 	{
@@ -76,7 +76,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 		};
 	}
 
-	internal const string BridgeVersion = "0.6.2";
+	internal const string BridgeVersion = "0.7.0";
 
 	private readonly BridgeDiagnostics diagnostics = BridgeDiagnostics.Open();
 
@@ -124,9 +124,9 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 
 	private string scenarioPath;
 
-	private static readonly HashSet<string> Mutating = new HashSet<string> { "goto", "speed", "pause", "reload", "fcam", "camera", "load_dialog", "load_policy", "open_scenario", "time", "light", "draw_range" };
+	private static readonly HashSet<string> Mutating = new HashSet<string> { "goto", "speed", "pause", "reload", "fcam", "camera", "load_dialog", "load_policy", "open_scenario", "time", "light", "draw_range", "profile_start", "profile_cut", "profile_stop" };
 
-	private static readonly HashSet<string> LoadSafe = new HashSet<string> { "load_errors", "load_dialog", "load_policy", "claim", "release", "memory", "sheet", "last_screenshot", "open_scenario", "diff", "perf" };
+	private static readonly HashSet<string> LoadSafe = new HashSet<string> { "load_errors", "load_dialog", "load_policy", "claim", "release", "memory", "sheet", "last_screenshot", "open_scenario", "diff", "perf", "profile_stop", "profile_report", "system_counters", "memory_snapshot", "memory_snapshots", "memory_diff" };
 
 	private HarmonyPatch panelDrawPrefix;
 
@@ -176,6 +176,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 			return;
 		}
 		InstallPatches();
+		InitializeProfiling();
 		BveHacker.ScenarioOpened += new ScenarioOpenedEventHandler(OnScenarioOpened);
 		BveHacker.ScenarioClosed += new ScenarioClosedEventHandler(OnScenarioClosed);
 		BveHacker.ScenarioCreated += new ScenarioCreatedEventHandler(OnScenarioCreated);
@@ -188,6 +189,10 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 	{
 		Volatile.Write(ref disposed, 1);
 		transport?.Dispose();
+		if (snapshots != null)
+		{
+			DisposeProfiling();
+		}
 		BveHacker.ScenarioOpened -= new ScenarioOpenedEventHandler(OnScenarioOpened);
 		BveHacker.ScenarioClosed -= new ScenarioClosedEventHandler(OnScenarioClosed);
 		BveHacker.ScenarioCreated -= new ScenarioCreatedEventHandler(OnScenarioCreated);
@@ -236,6 +241,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 			objectDrawPrefix = HarmonyPatch.Patch("BveDevBridge", (MethodBase)source, (PatchType)0);
 			objectDrawPrefix.Invoked += (PatchInvokedEventHandler)delegate(object s, PatchInvokedEventArgs e)
 			{
+				perf.ObjectsBegin();
 				ObjectDrawer drawer = ObjectDrawer.FromSource(e.Instance);
 				try { drawRange.BeforeDraw(drawer); }
 				catch (Exception ex3) { viewError = "draw_range: " + ex3.Message; drawRange.Reset(); }
@@ -252,6 +258,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 			objectDrawPostfix.Invoked += (PatchInvokedEventHandler)delegate(object s, PatchInvokedEventArgs e)
 			{
 				view.AfterDraw(ObjectDrawer.FromSource(e.Instance));
+				perf.ObjectsEnd();
 				return PatchInvokationResult.DoNothing(e);
 			};
 		}
@@ -294,6 +301,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 		openInProgress = false;
 		scenarioPath = path;
 		loadDialogState = null;
+		ProfilingScenarioOpened();
 		try { stats.LoadStarted(path, args.IsReload || reloadInProgress, reloadInProgress && reloadSkipStructures); }
 		catch (Exception) { }
 		light.Forget();
@@ -311,6 +319,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 	{
 		diagnostics?.Record(BridgeDiagnostics.Event.ScenarioClosed);
 		if (loads.AwaitingSettle) loads.OnAborted();
+		ProfilingScenarioClosed();
 		scenarioLoading = true;
 		PublishPing(scenario: false);
 	}
@@ -321,11 +330,12 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 		scenarioGeneration++;
 		scenarioLoading = false;
 		restorePending = restoreLocation.HasValue;
+		loadedSnapshotDue = true;
 		try
 		{
 			List<Dictionary<string, object>> errors = LoadMonitor.ReadErrors(BveHacker.LoadingProgressForm.ErrorListView);
 			loads.OnCreated(errors);
-			stats.LoadFinished(errors.Count);
+			stats.LoadFinished(errors.Count, Profiling.ModelFiles.Totals());
 		}
 		catch (Exception) { }
 		loadDialogState = null;
@@ -369,6 +379,10 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 		response["scenario_path"] = pingSnapshot.ScenarioPath;
 		Lease current = pingSnapshot.Lease;
 		response["lease"] = current != null && current.Active ? current.Describe() : null;
+		if (Profiling.RenderProfiler.Running)
+		{
+			response["profiling"] = true; // frame times are higher than usual while hooks are installed
+		}
 		try { response["memory"] = stats.Snapshot(); }
 		catch (Exception) { }
 		response["ok"] = true;
@@ -446,6 +460,7 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 			RestoreAfterReload();
 			WatchLoadDialog();
 			StartPendingOpen();
+			WatchProfiling();
 			RefreshPing();
 			for (int i = 0; i < 8; i++)
 			{
@@ -903,6 +918,10 @@ public sealed class PluginMain : AssemblyPluginBase, IExtension
 				response["screenshot"] = capture.Last;
 				response["pending"] = capture.HasPending;
 				response["ok"] = true;
+				return;
+			}
+			if (ProfilingCommands(command, arguments, response))
+			{
 				return;
 			}
 			if (scenarioLoading || !BveHacker.IsScenarioCreated)
