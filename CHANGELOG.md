@@ -4,7 +4,7 @@
 
 - 描画負荷の測定を追加（`bve_render_profile`、`bve_profile_start` / `stop` / `report`）。フレーム時間、描画の段階ごとの CPU 側の時間、実際の Direct3D 描画呼び出し数、三角形、テクスチャと材質の切り替え、GC、モデル別と 25 m ブロック別の順位。フックは測定中だけ置く。
 - 読み込み済みリソースの台帳（`bve_resource_stats`）と、メモリの記録・差分（`bve_memory_snapshot` / `bve_memory_diff`）を追加。
-- `bve_perf` に中央値・p99・ストラクチャ描画の時間・gen2 GC を、`bve_perf_survey` に `detail` を追加。`bve_memory` の読込履歴に .x の読込数と時間を追加。
+- `bve_perf` に中央値・p99・描画の時間（全体とストラクチャ）・画面スレッドの CPU 使用率・gen2 GC を、`bve_perf_survey` に `detail` を追加。`bve_memory` の読込履歴に .x の読込数と時間を追加。
 - `bve_fcam` に存在しない軌道名を渡すと、エラーを返しながら視点だけ動いていた不具合を修正。失敗したときは元の視点のままにする。
 - 既存のコマンド名・引数・返り値の項目は変えていない。0.6.2 の DLL でも従来のツールは動く。
 - 詳細は [性能とメモリの測定](docs/profiling.md)。

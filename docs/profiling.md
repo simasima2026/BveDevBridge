@@ -6,7 +6,7 @@ BVE が遅い、メモリが増え続ける、といったときに原因を数�
 
 | 知りたいこと | ツール |
 |---|---|
-| いまの FPS とフレーム時間 | `bve_perf`（常時測っているので軽い） |
+| いまの FPS とフレーム時間、描画の時間と CPU の使用率 | `bve_perf`（常時測っているので軽い） |
 | どの場所が遅いか | `bve_perf_survey`。`detail=frame` で描画呼び出し数やメモリも並ぶ |
 | なぜ遅いか、どのストラクチャが重いか | `bve_render_profile` |
 | 走行中や、たまに起きる引っかかり | `bve_profile_start` → 走る → `bve_profile_stop` |
@@ -35,7 +35,8 @@ BVE が遅い、メモリが増え続ける、といったときに原因を数�
 - `model_draws` は BVE の `Model.Draw` の回数、`direct3d_draw_calls` は Direct3D 9 に届いた描画呼び出しの数です。材質が複数あるモデルは 1 回の `Model.Draw` で何度も描画を呼びます。不透明と半透明の 2 回に分けて呼ばれるので、何も描かない `Model.Draw` もあります（`model_draws_without_direct3d_draw`）。
 - `vertices_in_indexed_draws` は、索引つきの描画呼び出しに渡された頂点数の合計です。
 - `texture_changes_stage0` は、直前と違うテクスチャが指定された回数です。`set_texture` は指定された回数そのものです。
-- `ui_thread_cpu_percent` は、BVE の画面スレッドが実際に CPU を使っていた割合です。100 % に近くても、待ち合わせの空回りを含むことがあります。
+- `cpu_use` は、BVE の画面スレッドが CPU を使っていた割合（`ui_thread_percent`）、BVE 全体が使ったコア数（`bve_cores`、グラフィックドライバーの分を含む）、PC のすべてのプログラムが使ったコア数（`all_programs_cores`）です。画面スレッドが 100 % に近くても、待ち合わせの空回りを含むことがあります。`all_programs_cores` が論理プロセッサ数に近いときは、ほかのプログラムと CPU を取り合っています。
+- `slowest_frames` は長くかかったフレームの内訳です。`ms` に比べて `ui_thread_cpu_ms` が小さいフレームは、計算ではなく待ちで長くなっています（GPU、ディスク、ほかのプログラムなど）。CPU 時間は約 16 ms 刻みでしか進まないので、短いフレームでは当てになりません。
 - `gc` の `gen2` は .NET の全体のガベージコレクションです。`frame_ms_mean_with_gen2` が大きければ、引っかかりの原因の候補です。
 
 ## 実測と推定

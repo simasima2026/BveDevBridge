@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using BveTypes;
 using BveTypes.ClassWrappers;
 using HarmonyLib;
@@ -22,6 +21,7 @@ namespace BveDevBridge.Profiling
         public long DrawCalls, UserPointerDraws, Triangles, VertexRange, SetTexture, TextureChange, SetMaterial, SetTransform, SetRenderState, SetStreamSource;
         public int Gc0, Gc1, Gc2;
         public long Allocated;
+        public long UiCpu, ProcessCpu, PageFaults; // CPU times in 100 ns
         public double Location;
         public int BlockMin, BlockMaxPlus1;
     }
@@ -70,10 +70,9 @@ namespace BveDevBridge.Profiling
         private static Dictionary<string, object> hooks;
         private static string label;
         private static DateTime started;
-        private static long threadStart, wallStart;
+        private static long threadStart, processStart, systemStart, wallStart;
         private static int cutFrom;
-        private static long cutThread, cutWall;
-        private static IntPtr uiThread;
+        private static long cutThread, cutProcess, cutSystem, cutWall;
 
         public static int Frames => frameCount;
 
@@ -123,8 +122,10 @@ namespace BveDevBridge.Profiling
                 throw;
             }
             started = DateTime.Now;
-            uiThread = OpenThread(0x0800 /* THREAD_QUERY_LIMITED_INFORMATION */, false, GetCurrentThreadId());
-            threadStart = cutThread = ThreadCpu();
+            CpuClock.Bind();
+            threadStart = cutThread = CpuClock.UiThread;
+            processStart = cutProcess = CpuClock.Process;
+            systemStart = cutSystem = CpuClock.System;
             wallStart = cutWall = Stopwatch.GetTimestamp();
             deadline = wallStart + (long)(maxSeconds * Stopwatch.Frequency);
             active = true;
@@ -148,7 +149,7 @@ namespace BveDevBridge.Profiling
         {
             if (!Running) return Result;
             active = false;
-            long wall = Stopwatch.GetTimestamp() - wallStart, cpu = ThreadCpu() - threadStart;
+            Dictionary<string, object> cpu = CpuUse(CpuClock.UiThread - threadStart, CpuClock.Process - processStart, CpuClock.System - systemStart, Stopwatch.GetTimestamp() - wallStart);
             int rehooked = D3D9Counters.Rehooked, foreign = D3D9Counters.Foreign;
             if (D3D9Counters.DeviceLost) hooks["direct3d_calls"] = "stopped: BVE released the Direct3D device";
             Running = false;
@@ -157,7 +158,7 @@ namespace BveDevBridge.Profiling
             ProfileResult result = null;
             try
             {
-                Dictionary<string, object> summary = Summarize(0, frameCount, cpu, wall);
+                Dictionary<string, object> summary = Summarize(0, frameCount, cpu);
                 summary["label"] = label;
                 summary["detail"] = detail.ToString().ToLowerInvariant();
                 summary["started"] = started.ToString("yyyy-MM-dd HH:mm:ss");
@@ -179,9 +180,9 @@ namespace BveDevBridge.Profiling
         public static Dictionary<string, object> Cut()
         {
             if (!Running) throw new BridgeException(BridgeException.Codes.NotFound, "No profile is running");
-            long wall = Stopwatch.GetTimestamp(), cpu = ThreadCpu();
-            Dictionary<string, object> summary = Summarize(cutFrom, frameCount, cpu - cutThread, wall - cutWall);
-            cutFrom = frameCount; cutThread = cpu; cutWall = wall;
+            long wall = Stopwatch.GetTimestamp(), ui = CpuClock.UiThread, process = CpuClock.Process, system = CpuClock.System;
+            Dictionary<string, object> summary = Summarize(cutFrom, frameCount, CpuUse(ui - cutThread, process - cutProcess, system - cutSystem, wall - cutWall));
+            cutFrom = frameCount; cutThread = ui; cutProcess = process; cutSystem = system; cutWall = wall;
             return summary;
         }
 
@@ -195,7 +196,6 @@ namespace BveDevBridge.Profiling
             locationSource = structureDrawer = null;
             modelDraws = modelTicks = modelCalls = modelTriangles = modelEmpty = null;
             blockDraws = blockTicks = blockModels = blockCalls = blockTriangles = null;
-            if (uiThread != IntPtr.Zero) { CloseHandle(uiThread); uiThread = IntPtr.Zero; }
         }
 
         // ---------- hooks ----------
@@ -310,6 +310,8 @@ namespace BveDevBridge.Profiling
                     f.SetStreamSource = total.SetStreamSource - baseline.SetStreamSource;
                     f.Gc0 = total.Gc0 - baseline.Gc0; f.Gc1 = total.Gc1 - baseline.Gc1; f.Gc2 = total.Gc2 - baseline.Gc2;
                     f.Allocated = total.Allocated - baseline.Allocated;
+                    f.UiCpu = total.UiCpu - baseline.UiCpu; f.ProcessCpu = total.ProcessCpu - baseline.ProcessCpu;
+                    f.PageFaults = total.PageFaults - baseline.PageFaults;
                     frames[frameCount++] = f;
                     if (frameCount == frames.Length || now >= deadline)
                     {
@@ -341,6 +343,7 @@ namespace BveDevBridge.Profiling
             t.SetStreamSource = D3D9Counters.Read(D3D9Stubs.SetStreamSource);
             t.Gc0 = GC.CollectionCount(0); t.Gc1 = GC.CollectionCount(1); t.Gc2 = GC.CollectionCount(2);
             if (readAllocated != null) t.Allocated = readAllocated();
+            t.UiCpu = CpuClock.UiThread; t.ProcessCpu = CpuClock.Process; t.PageFaults = CpuClock.PageFaults;
             return t;
         }
 
@@ -448,7 +451,7 @@ namespace BveDevBridge.Profiling
 
         public static double Ms(long ticks) => Math.Round(ticks * 1000.0 / Stopwatch.Frequency, 3);
 
-        private static Dictionary<string, object> Summarize(int from, int to, long threadCpu, long wall)
+        private static Dictionary<string, object> Summarize(int from, int to, Dictionary<string, object> cpuUse)
         {
             int n = to - from;
             var d = new Dictionary<string, object> { { "frames", n } };
@@ -523,11 +526,14 @@ namespace BveDevBridge.Profiling
                 gc["ui_thread_allocated_mb_per_s"] = Math.Round(allocated / seconds / 1048576, 2);
             }
             d["gc"] = gc;
-            d["ui_thread_cpu_percent"] = wall <= 0 ? null : (object)Math.Round(100.0 * threadCpu / 1e7 / ((double)wall / Stopwatch.Frequency), 1);
+            d["cpu_use"] = cpuUse;
+            d["page_faults_per_frame"] = Math.Round(Statistics.Mean(Pick(r => r.PageFaults)), 1);
             d["location_m"] = new Dictionary<string, object> { { "from", Math.Round(frames[from].Location, 1) }, { "to", Math.Round(frames[to - 1].Location, 1) } };
             d["slowest_frames"] = Enumerable.Range(from, n).OrderByDescending(i => frames[i].Interval).Take(5).Select(i => new Dictionary<string, object>
             {
-                { "frame", i }, { "ms", Ms(frames[i].Interval) }, { "main_draw_ms", Ms(frames[i].MainDraw) }, { "gen2", frames[i].Gc2 }, { "location_m", Math.Round(frames[i].Location, 1) },
+                { "frame", i }, { "ms", Ms(frames[i].Interval) }, { "main_draw_ms", Ms(frames[i].MainDraw) }, { "render_ms", Ms(frames[i].Render) }, { "scene_ms", Ms(frames[i].Scene) },
+                { "bveex_plugins_ms", Ms(frames[i].Plugins) }, { "ui_thread_cpu_ms", frames[i].UiCpu / 10000.0 }, { "process_cpu_ms", frames[i].ProcessCpu / 10000.0 },
+                { "page_faults", frames[i].PageFaults }, { "gen0", frames[i].Gc0 }, { "gen2", frames[i].Gc2 }, { "location_m", Math.Round(frames[i].Location, 1) },
             }).ToList();
             return d;
         }
@@ -539,13 +545,17 @@ namespace BveDevBridge.Profiling
             return m == null ? null : (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), m);
         }
 
-        /// <summary>CPU time used by the UI thread, in 100 ns units (advances in steps of about 16 ms).</summary>
-        private static long ThreadCpu() => uiThread != IntPtr.Zero && GetThreadTimes(uiThread, out _, out _, out long kernel, out long user) ? kernel + user : 0;
-
-        [DllImport("kernel32")] private static extern uint GetCurrentThreadId();
-        [DllImport("kernel32")] private static extern IntPtr OpenThread(uint access, bool inherit, uint id);
-        [DllImport("kernel32")] private static extern bool CloseHandle(IntPtr handle);
-        [DllImport("kernel32")] private static extern bool GetThreadTimes(IntPtr thread, out long created, out long exited, out long kernel, out long user);
+        /// <summary>From CPU times (100 ns) and elapsed time (Stopwatch ticks). System figures cover every program on the PC.</summary>
+        private static Dictionary<string, object> CpuUse(long ui, long process, long system, long wall)
+        {
+            if (wall <= 0) return null;
+            double elapsed = (double)wall / Stopwatch.Frequency * 1e7;
+            return new Dictionary<string, object>
+            {
+                { "ui_thread_percent", Math.Round(100 * ui / elapsed, 1) }, { "bve_cores", Math.Round(process / elapsed, 2) },
+                { "all_programs_cores", Math.Round(system / elapsed, 2) }, { "logical_processors", Environment.ProcessorCount },
+            };
+        }
     }
 
     /// <summary>What remains of a finished profile. Holds no reference to objects of BVE.</summary>
@@ -615,6 +625,7 @@ namespace BveDevBridge.Profiling
             .Column("vertices_in_indexed_draws", r => r.Value.VertexRange).Column("set_texture", r => r.Value.SetTexture).Column("texture_changes_stage0", r => r.Value.TextureChange)
             .Column("set_material", r => r.Value.SetMaterial).Column("set_transform", r => r.Value.SetTransform).Column("set_render_state", r => r.Value.SetRenderState)
             .Column("gen0", r => r.Value.Gc0).Column("gen1", r => r.Value.Gc1).Column("gen2", r => r.Value.Gc2).Column("ui_thread_allocated_bytes", r => r.Value.Allocated)
+            .Column("ui_thread_cpu_ms", r => r.Value.UiCpu / 10000.0).Column("process_cpu_ms", r => r.Value.ProcessCpu / 10000.0).Column("page_faults", r => r.Value.PageFaults)
             .Column("block_from", r => r.Value.BlockMin).Column("block_to_exclusive", r => r.Value.BlockMaxPlus1);
 
         /// <summary>Queues the files and lets go of the frame records. Returns the final paths.</summary>

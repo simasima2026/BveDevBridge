@@ -227,7 +227,10 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		try
 		{
 			ClassMemberSet classInfoOf = BveHacker.BveTypes.GetClassInfoOf<MainForm>();
-			mainDrawPatch = HarmonyPatch.Patch("BveDevBridge", (MethodBase)classInfoOf.GetSourceMethodOf("Draw", (Type[])null).Source, (PatchType)1);
+			MethodBase mainDraw = classInfoOf.GetSourceMethodOf("Draw", (Type[])null).Source;
+			mainDrawPatch = HarmonyPatch.Patch("BveDevBridge", mainDraw, (PatchType)1);
+			try { Profiling.CpuClock.Bind(); PerfMonitor.InstallMainTimer(mainDraw); }
+			catch (Exception ex) { Trace.WriteLine("BveDevBridge: MainForm.Draw is not timed: " + ex.Message); }
 			mainDrawPatch.Invoked += (PatchInvokedEventHandler)delegate(object s, PatchInvokedEventArgs e)
 			{
 				diagnostics?.Record(BridgeDiagnostics.Event.Draw);

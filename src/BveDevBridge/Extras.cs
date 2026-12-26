@@ -17,9 +17,18 @@ namespace BveDevBridge
     {
         private readonly long[] stamps = new long[600];
         private readonly long[] objectTicks = new long[600];
+        private readonly long[] mainTicks = new long[600];
+        private readonly long[] uiCpu = new long[600];
         private readonly int[] gen2 = new int[600];
         private int count, next;
         private long objectsStart, objectsSum;
+        private static long mainStart;
+
+        /// <summary>A static hook, so that timing MainForm.Draw all the time costs a few nanoseconds and no allocation.</summary>
+        public static void InstallMainTimer(MethodBase mainDraw)
+            => new HarmonyLib.Harmony("BveDevBridge.FrameTimer").Patch(mainDraw, new HarmonyLib.HarmonyMethod(typeof(PerfMonitor), nameof(MainBegin)) { priority = HarmonyLib.Priority.First });
+
+        private static void MainBegin() => mainStart = Stopwatch.GetTimestamp();
 
         public void ObjectsBegin() => objectsStart = Stopwatch.GetTimestamp();
 
@@ -34,6 +43,8 @@ namespace BveDevBridge
             stamps[next] = Stopwatch.GetTimestamp();
             objectTicks[next] = objectsSum;
             objectsSum = 0;
+            mainTicks[next] = mainStart == 0 ? 0 : stamps[next] - mainStart;
+            uiCpu[next] = CpuClock.UiThread;
             gen2[next] = GC.CollectionCount(2);
             next = (next + 1) % stamps.Length;
             if (count < stamps.Length) count++;
@@ -43,6 +54,8 @@ namespace BveDevBridge
         {
             var intervals = new List<double>();
             var objects = new List<double>();
+            var main = new List<double>();
+            long cpu = 0;
             int collections = 0;
             double slowestWithGen2 = 0;
             long now = Stopwatch.GetTimestamp();
@@ -56,6 +69,8 @@ namespace BveDevBridge
                 double ms = (a - b) * 1000.0 / Stopwatch.Frequency;
                 intervals.Add(ms);
                 objects.Add(objectTicks[at] * 1000.0 / Stopwatch.Frequency);
+                main.Add(mainTicks[at] * 1000.0 / Stopwatch.Frequency);
+                cpu += uiCpu[at] - uiCpu[before];
                 if (gen2[at] != gen2[before])
                 {
                     collections += gen2[at] - gen2[before];
@@ -78,6 +93,9 @@ namespace BveDevBridge
             d["frame_ms_median"] = Math.Round(Statistics.Percentile(sorted, 50), 2);
             d["frame_ms_p99"] = Math.Round(Statistics.Percentile(sorted, 99), 2);
             d["objects_ms_mean"] = Math.Round(objects.Average(), 2); // CPU side of ObjectDrawer.Draw, not GPU time
+            d["main_draw_ms_mean"] = Math.Round(main.Average(), 2);
+            d["main_draw_ms_max"] = Math.Round(main.Max(), 2);
+            d["ui_thread_cpu_percent"] = Math.Round(cpu / 1e4 / intervals.Sum() * 100, 1);
             d["gen2_collections"] = collections;
             if (collections > 0) d["frame_ms_max_with_gen2"] = Math.Round(slowestWithGen2, 2);
             d["last_frame_age_ms"] = Math.Round((now - stamps[(next - 1 + stamps.Length) % stamps.Length]) * 1000.0 / Stopwatch.Frequency, 1);
