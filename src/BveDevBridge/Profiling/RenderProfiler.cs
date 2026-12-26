@@ -474,9 +474,15 @@ namespace BveDevBridge.Profiling
             d["seconds"] = Math.Round(seconds, 3);
             d["fps"] = Math.Round(n / seconds, 2);
             d["frame_ms"] = Time(r => r.Interval);
-            var cpu = new Dictionary<string, object> { { "main_draw", Time(r => r.MainDraw) }, { "outside_main_draw", Time(r => Math.Max(0, r.Interval - r.MainDraw)) } };
-            if (Hooked("render")) cpu["render"] = Time(r => r.Render);
-            if (Hooked("render") && Hooked("scene")) cpu["render_without_scene"] = Time(r => Math.Max(0, r.Render - r.Scene));
+            // Direct3DProvider.Render calls MainForm.Draw between BeginScene and EndScene, then shows the picture (Present).
+            var cpu = new Dictionary<string, object>();
+            if (Hooked("render"))
+            {
+                cpu["render"] = Time(r => r.Render);
+                cpu["render_outside_main_draw"] = Time(r => Math.Max(0, r.Render - r.MainDraw));
+                cpu["outside_render"] = Time(r => Math.Max(0, r.Interval - r.Render));
+            }
+            cpu["main_draw"] = Time(r => r.MainDraw);
             if (Hooked("scene")) cpu["scene"] = Time(r => r.Scene);
             if (Hooked("objects")) cpu["objects"] = Time(r => r.Objects);
             if (Hooked("structures")) cpu["structures"] = Time(r => r.Structures);

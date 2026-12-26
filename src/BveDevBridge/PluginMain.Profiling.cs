@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using BveDevBridge.Profiling;
 using BveTypes.ClassWrappers;
 
@@ -164,6 +166,29 @@ public sealed partial class PluginMain
 		response["ok"] = true;
 		return true;
 	}
+
+	/// <summary>Conditions outside the scenery that limit the frame rate.</summary>
+	private Dictionary<string, object> DisplayState()
+	{
+		var d = new Dictionary<string, object>();
+		try
+		{
+			d["foreground"] = GetForegroundWindow() == dispatcher.Handle;
+			d["minimized"] = ((Form)dispatcher).WindowState == FormWindowState.Minimized;
+			SlimDX.Direct3D9.PresentParameters present = Direct3DProvider.Instance?.PresentParameters;
+			if (present != null)
+			{
+				d["windowed"] = present.Windowed;
+				d["present_interval"] = present.PresentationInterval.ToString();
+				d["back_buffer"] = present.BackBufferWidth + "x" + present.BackBufferHeight;
+				d["multisample"] = present.Multisample.ToString();
+			}
+		}
+		catch (Exception ex) { d["error"] = ex.Message; }
+		return d;
+	}
+
+	[DllImport("user32")] private static extern IntPtr GetForegroundWindow();
 
 	private Scenario LoadedScenario()
 	{

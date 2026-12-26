@@ -229,8 +229,8 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 			ClassMemberSet classInfoOf = BveHacker.BveTypes.GetClassInfoOf<MainForm>();
 			MethodBase mainDraw = classInfoOf.GetSourceMethodOf("Draw", (Type[])null).Source;
 			mainDrawPatch = HarmonyPatch.Patch("BveDevBridge", mainDraw, (PatchType)1);
-			try { Profiling.CpuClock.Bind(); PerfMonitor.InstallMainTimer(mainDraw); }
-			catch (Exception ex) { Trace.WriteLine("BveDevBridge: MainForm.Draw is not timed: " + ex.Message); }
+			try { Profiling.CpuClock.Bind(); PerfMonitor.InstallTimers(mainDraw, BveHacker.BveTypes.GetClassInfoOf<Direct3DProvider>().GetSourceMethodOf(nameof(Direct3DProvider.Render)).Source); }
+			catch (Exception ex) { Trace.WriteLine("BveDevBridge: the frame is not timed: " + ex.Message); }
 			mainDrawPatch.Invoked += (PatchInvokedEventHandler)delegate(object s, PatchInvokedEventArgs e)
 			{
 				diagnostics?.Record(BridgeDiagnostics.Event.Draw);
@@ -881,6 +881,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 			{
 				double window = arguments.ContainsKey("window_s") ? Math.Max(0.2, Math.Min(10.0, Number(arguments, "window_s"))) : 2.0;
 				response["perf"] = perf.Describe(window);
+				response["display"] = DisplayState();
 				response["ok"] = true;
 				return;
 			}

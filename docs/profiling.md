@@ -29,9 +29,10 @@ BVE が遅い、メモリが増え続ける、といったときに原因を数�
 ## 数値の意味
 
 - `*_ms` はすべて CPU 側で経過した時間です。GPU の処理時間ではありません。GPU の時間は測っていません。
-- `cpu_side_ms` の項目は入れ子です。`main_draw` ⊃ `render` ⊃ `scene` ⊃ `objects` ⊃ `structures`。足し合わせないでください。`trains` は他列車です。
-- `render_without_scene` には画面の切り替え（Present）が入ります。GPU が追いつかないとき、BVE はここで待ちます。`scene` が大半なら CPU 側、`render_without_scene` が大半なら GPU 側（または垂直同期）を疑います。
-- `outside_main_draw` は描画以外の時間です。シミュレーションの更新、BveEX プラグイン、待ち時間が混ざっていて、更新だけを分けては測れません。`bveex_plugins` は BveEX プラグインの Tick の時間です。
+- `cpu_side_ms` の項目は入れ子です。`render` ⊃ `main_draw` ⊃ `scene` ⊃ `objects` ⊃ `structures`。足し合わせないでください。`trains` は他列車です。
+- `render_outside_main_draw` には画面への表示（Present）が入ります。GPU が追いつかないとき、BVE はここで待ちます。`main_draw` が大半なら CPU 側、`render_outside_main_draw` が大半なら GPU 側（または垂直同期）を疑います。
+- `outside_render` は描画以外の時間です。シミュレーションの更新、BveEX プラグイン、次のフレームまでの待ちが混ざっていて、更新だけを分けては測れません。`bveex_plugins` は BveEX プラグインの Tick の時間です。
+- `bve_perf` の `display` には、BVE が最前面か、垂直同期の設定、描画の大きさが出ます。FPS を比べるときは、この条件もそろえてください。
 - `model_draws` は BVE の `Model.Draw` の回数、`direct3d_draw_calls` は Direct3D 9 に届いた描画呼び出しの数です。材質が複数あるモデルは 1 回の `Model.Draw` で何度も描画を呼びます。不透明と半透明の 2 回に分けて呼ばれるので、何も描かない `Model.Draw` もあります（`model_draws_without_direct3d_draw`）。
 - `vertices_in_indexed_draws` は、索引つきの描画呼び出しに渡された頂点数の合計です。
 - `texture_changes_stage0` は、直前と違うテクスチャが指定された回数です。`set_texture` は指定された回数そのものです。

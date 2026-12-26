@@ -1158,8 +1158,9 @@ def render_profile(args):
         result['blocks'] = profiler('profile_report', section='blocks', top=top).get('blocks')
     if stopped.get('file_error'):
         result['file_error'] = stopped['file_error']
-    result['note'] = ('*_ms are CPU-side wall-clock times and include the cost of the measuring hooks. render_without_scene '
-                      'contains Present: when the GPU is the limit, BVE waits there.')
+    result['note'] = ('*_ms are CPU-side wall-clock times and include the cost of the measuring hooks. render_outside_main_draw '
+                      'contains Present: when the GPU is the limit, BVE waits there. outside_render is simulation, plug-ins and '
+                      'waiting for the next frame.')
     return result
 
 
