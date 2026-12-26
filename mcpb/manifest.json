@@ -2,8 +2,8 @@
   "manifest_version": "0.2",
   "name": "bve-dev-bridge",
   "display_name": "BveDevBridge",
-  "version": "0.6.4",
-  "description": "BVE Trainsim 6 を AI から直接操作（シナリオ一覧と読込・起動、移動・ポーズ・再読込〈Mapのみ可、読込エラー自動判定〉、スクリーンショット〈ストラクチャ名ラベル〉、巡回一覧画像、自由視点とズーム、占有、メモリ監視、軌道・ストラクチャ情報、差分画像、視点の保存、時刻・光、信号、FPS測定、描画範囲拡大）。BveEX拡張 BveDevBridge.dll 0.6.2 以降が必要。DLL間UDPはループバック限定。AIサービスへ取得情報が送信される場合があります。",
+  "version": "0.7.0",
+  "description": "BVE Trainsim 6 を AI から直接操作（シナリオ一覧と読込・起動、移動・ポーズ・再読込〈Mapのみ可、読込エラー自動判定〉、スクリーンショット〈ストラクチャ名ラベル〉、巡回一覧画像、自由視点とズーム、占有、メモリ監視、軌道・ストラクチャ情報、差分画像、視点の保存、時刻・光、信号、FPS測定、描画範囲拡大、描画負荷とメモリの解析）。BveEX拡張 BveDevBridge.dll 0.6.2 以降（描画負荷とメモリの解析は 0.7.0 以降）が必要。DLL間UDPはループバック限定。AIサービスへ取得情報が送信される場合があります。",
   "author": {
     "name": "simao"
   },
@@ -152,6 +152,34 @@
     {
       "name": "bve_perf_survey",
       "description": "区間ごとのフレームレート測定"
+    },
+    {
+      "name": "bve_render_profile",
+      "description": "描画負荷の一括測定（CPU時間・描画呼び出し・重いモデルとブロック）"
+    },
+    {
+      "name": "bve_profile_start",
+      "description": "描画負荷の測定を開始"
+    },
+    {
+      "name": "bve_profile_stop",
+      "description": "描画負荷の測定を終了して結果を返す"
+    },
+    {
+      "name": "bve_profile_report",
+      "description": "直前の測定結果を別の順位で見る"
+    },
+    {
+      "name": "bve_resource_stats",
+      "description": "モデル・メッシュ・テクスチャ・25mブロックの台帳"
+    },
+    {
+      "name": "bve_memory_snapshot",
+      "description": "メモリのスナップショット"
+    },
+    {
+      "name": "bve_memory_diff",
+      "description": "スナップショットの一覧と差分"
     },
     {
       "name": "bve_close",

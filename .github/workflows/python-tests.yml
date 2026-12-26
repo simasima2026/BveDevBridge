@@ -28,3 +28,18 @@ jobs:
             dotnet run --project tests/ImageSafetySmoke/ImageSafetySmoke.csproj -c Release --no-build -- $mode
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+  profiler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - run: dotnet run --project tests/ProfilerSmoke -c Release
+      - name: Run the Direct3D call counters on x64 and x86
+        run: |
+          dotnet run --project tests/ProfilerSmoke -c Release --no-build -- stubs stubs
+          gcc -O1 -Wall -Werror -o stubs64 tests/ProfilerSmoke/stubs.c && ./stubs64 stubs
+          gcc -m32 -O1 -Wall -Werror -o stubs32 tests/ProfilerSmoke/stubs.c && ./stubs32 stubs

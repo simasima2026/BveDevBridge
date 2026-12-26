@@ -39,6 +39,7 @@ Windows 専用です。
 | [BveEX](https://github.com/automatic9045/BveEX)（実行時に必須） | automatic9045 | **PolyForm Noncommercial License 1.0.0（非商用に限る）** | なし |
 | BveEx.PluginHost（NuGet。ビルド時の参照のみ） | automatic9045 | NuGet の License Info / BveEX リポジトリを参照 | なし |
 | [ObjectiveHarmonyPatch](https://github.com/automatic9045/ObjectiveHarmonyPatch)（NuGet。ビルド時の参照のみ） | automatic9045 | MIT | なし |
+| [Harmony](https://github.com/pardeike/Harmony)（NuGet `Lib.Harmony`。ビルド時の参照のみ。実行時は BveEX 同梱品を使う） | Andreas Pardeike | MIT | なし |
 | Mackoy.IInputDevice.DLL（BVE 同梱品をビルド時に参照） | mackoy | BVE 同梱物としての条件 | なし |
 | SlimDX.dll（BVE 同梱品をビルド時に参照） | SlimDX | MIT（BVE 同梱版を参照） | なし |
 
@@ -59,7 +60,7 @@ Windows 専用です。
 
 MCP を使わない場合は、CLI を直接使えます。例: `bve-cli.cmd status`、`bve-cli.cmd goto 151500`。
 
-環境変数で場所を変えられます。画像出力設定は BVE プロセス側、それ以外は MCP サーバー側の設定です。
+環境変数で場所を変えられます。画像と測定結果の出力先は BVE プロセス側、それ以外は MCP サーバー側の設定です。
 
 | 環境変数 | 既定 |
 |---|---|
@@ -67,6 +68,7 @@ MCP を使わない場合は、CLI を直接使えます。例: `bve-cli.cmd sta
 | `BVEEX_DIR` | `C:\Users\Public\Documents\BveEx` |
 | `BVE_DEV_BRIDGE_VIEWS` | `%LOCALAPPDATA%\BveDevBridge\views.json` |
 | `BVE_DEV_BRIDGE_IMAGE_DIR` | `%LOCALAPPDATA%\BveDevBridge\images`（DLL 0.6.2 以降） |
+| `BVE_DEV_BRIDGE_PROFILE_DIR` | `%LOCALAPPDATA%\BveDevBridge\profiles`（DLL 0.7.0 以降） |
 
 ### 画像の保存場所を変更する（任意）
 
@@ -94,6 +96,8 @@ Remove-Item Env:BVE_DEV_BRIDGE_IMAGE_DIR -ErrorAction SilentlyContinue
 
 複数のチャットや AI で同じ BVE を使うときは、最初に `bve_claim(owner=...)` で占有し、終わったら `bve_release` します。
 
+- 「この場所が重い。何が原因か測って」 → `bve_pause` → `bve_render_profile`（詳しくは [性能とメモリの測定](docs/profiling.md)）
+
 ## 安全性について
 
 本ツールは、信頼できる利用者およびプログラムのみが動作する個人用 Windows PC での制作支援を想定した非公式ツールです。BVE Trainsim・BveEX の公式機能ではありません。
@@ -103,6 +107,7 @@ Remove-Item Env:BVE_DEV_BRIDGE_IMAGE_DIR -ErrorAction SilentlyContinue
 - リースは操作競合の防止用であり、認証・アクセス制御ではありません。
 - 通常の操作では制作データを編集しませんが、画像・設定の保存、BVE の起動・終了、DLL の入れ替えなどが可能です。
 - 画像出力は BVE 起動時の利用者設定 `BVE_DEV_BRIDGE_IMAGE_DIR`（未設定時は `%LOCALAPPDATA%\BveDevBridge\images`）の直下に限定されます。既存ファイルは上書きせず、UNC・ネットワークドライブ・リパースポイントを拒否します。CLI の `screenshot --path` もその場所に限ります。画像は自動削除されないため、不要な画像は手動で削除してください。
+- 測定結果は `%LOCALAPPDATA%\BveDevBridge\profiles`（BVE 起動時の `BVE_DEV_BRIDGE_PROFILE_DIR` で変更可）に保存されます。モデルの絶対パスを含み、自動では削除されません。
 - bve_install_dll は既定で無効です。信頼済み DLL を自分でステージし、MCP サーバーの環境変数 BVE_DEV_BRIDGE_ENABLE_DLL_INSTALL=1 を設定して再起動した場合のみ使用できます。コピー時のハッシュ照合は配布元の真正性を証明しません。共有書き込み可能なフォルダに注意してください。
 - BVE の終了には OS 側の PID・実行ファイルの確認が必要です。応答がない場合やプロセス状態が不明な場合は手動で終了してください。BVE_EXE を実際の実行ファイルと一致させてください。
 - BVE や AI クライアントを管理者権限で実行しないでください。強制終了、DLL 入れ替え、未知の読込エラーの続行には利用者の明示的な承認が必要です。MCP の注釈や指示はクライアントによる承認を保証しません。
@@ -134,7 +139,11 @@ Remove-Item Env:BVE_DEV_BRIDGE_IMAGE_DIR -ErrorAction SilentlyContinue
 | `bve_signals` | 閉そく・信号現示・制限速度、先行列車、ATS/ATC パネル値 |
 | `bve_close` | BVE を閉じる（ウィンドウを閉じるのと同じ）。他の owner が占有中なら `LOCKED`。閉じないとき `force=true` で強制終了 |
 | `bve_install_dll` | 既定無効（明示的な opt-in が必要）。BVE を閉じた状態で、用意した DLL（`<BveEX フォルダ>\BveDevBridgeCli\pending_<版>\BveDevBridge.dll`）を Extensions に入れる。入れ替え前の DLL は自動でバックアップ |
-| `bve_perf` / `bve_perf_survey` | フレームレート（平均・p95・最大フレーム時間）、区間ごとに測って遅い場所を列挙 |
+| `bve_perf` / `bve_perf_survey` | フレームレート（平均・中央値・p95・p99・最大フレーム時間）、区間ごとに測って遅い場所を列挙。`detail` で描画呼び出し数・CPU 時間・メモリも並べる |
+| `bve_render_profile` | その場の描画負荷を一括測定。CPU 側の内訳、実際の Direct3D 描画呼び出し数、重いモデルと 25 m ブロックの順位（DLL 0.7.0 以降） |
+| `bve_profile_start` / `bve_profile_stop` / `bve_profile_report` | 走行中など長めの測定の開始・終了と、結果の並べ替え（DLL 0.7.0 以降） |
+| `bve_resource_stats` | 読み込み済みのモデル・メッシュ・テクスチャ・25 m ブロックの台帳と順位（DLL 0.7.0 以降） |
+| `bve_memory_snapshot` / `bve_memory_diff` | プロセス・.NET・Direct3D のメモリの記録と差分（DLL 0.7.0 以降） |
 
 主なエラーコード（非網羅）: `PROCESS_UNKNOWN`, `DISABLED`, `TIMEOUT`, `CONNECTION`, `NO_SCENARIO`, `LOCKED`, `OUT_OF_RANGE`, `NOT_FOUND`, `AMBIGUOUS`, `BAD_REQUEST`, `BUSY`, `CAPTURE_FAILED`, `LOAD_ERRORS_PENDING`, `RESPONSE_TOO_LARGE`, `INTERNAL`。
 `TIMEOUT` は実行されたか不明。再試行の前に `bve_status`。
@@ -163,6 +172,8 @@ npx @anthropic-ai/mcpb pack mcpb BveDevBridge.mcpb
 Release には DLL 単体ではなく `BveDevBridge.dll` と `LICENSE` のみを含む ZIP を添付します。新規配布前に ZIP と MCPB の内容、ライセンス、DLL のビルドパス、SHA-256 を確認してください。依存 DLL や PDB は含めません。詳細は [リリース手順](docs/release.md) を参照してください。
 
 テスト（模擬 BVE を相手にした MCP・CLI のテスト）: `python -m unittest discover -s tests`
+
+BVE を使わない DLL 側のテスト: `dotnet run --project tests/ProfilerSmoke`
 
 ## 実際の使用例
 

@@ -356,6 +356,7 @@ namespace BveDevBridge.Profiling
         {
             long ticks = Stopwatch.GetTimestamp() - __state;
             f.BlockDraws++;
+            if (!active) return;
             int i = blockIndex.Find(__instance);
             if (i < 0) return;
             i = i * 2 + (__2 ? 1 : 0);
@@ -379,6 +380,7 @@ namespace BveDevBridge.Profiling
             long calls = D3D9Counters.DrawCalls - callsBefore;
             f.ModelDraws++;
             if (calls == 0) f.EmptyModelDraws++;
+            if (!active) return;
             int i = modelIndex.Find(__instance);
             if (i < 0)
             {
