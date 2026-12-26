@@ -67,6 +67,22 @@ namespace BveDevBridge
             lastFree = null;
         }
 
+        /// <summary>Remembers the current view; call the result to go back to it.</summary>
+        public Action Keep()
+        {
+            ViewMode mode = Mode;
+            double x = X, y = Y, z = Z, yaw = YawDeg, pitch = PitchDeg, zoom = Zoom, distance = Distance, freeX = FreeX, freeY = FreeY;
+            string track = TrackKey;
+            bool panel = HidePanel, overlays = HideOverlays;
+            return () =>
+            {
+                Mode = mode;
+                X = x; Y = y; Z = z; YawDeg = yaw; PitchDeg = pitch; Zoom = zoom; Distance = distance; FreeX = freeX; FreeY = freeY;
+                TrackKey = track; HidePanel = panel; HideOverlays = overlays;
+                lastFree = null;
+            };
+        }
+
         public void Reset()
         {
             Mode = ViewMode.Cab;

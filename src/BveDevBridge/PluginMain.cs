@@ -1262,7 +1262,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		bool hidePanel = Get(request, "hide_panel") is bool hp ? hp : (!keep || view.HidePanel);
 		bool hideOverlays = Get(request, "hide_overlays") is bool ho ? ho : (!keep || view.HideOverlays);
 
-		ViewControl.ViewMode previous = view.Mode;
+		Action goBack = view.Keep();
 		view.SetFree(distance, x, y, track, yaw, pitch, zoom, hidePanel, hideOverlays);
 		try
 		{
@@ -1270,7 +1270,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		}
 		catch (BridgeException)
 		{
-			if (previous != ViewControl.ViewMode.Free) view.Reset();
+			goBack();
 			throw;
 		}
 		viewError = null;
