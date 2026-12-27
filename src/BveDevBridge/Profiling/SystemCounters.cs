@@ -10,8 +10,8 @@ namespace BveDevBridge.Profiling
 {
     /// <summary>
     /// Windows performance counters of this process: .NET CLR Memory (generations, large objects, time in GC) and the GPU
-    /// counters of Windows 10 and later (memory really assigned to the process, engine utilisation). Opening them can take
-    /// seconds, so sampling runs on a worker thread and the result is fetched later.
+    /// counters of Windows 10 and later (memory really assigned to the process, engine utilisation), and the clock the
+    /// processors really ran at. Opening them can take seconds, so sampling runs on a worker thread and the result is fetched later.
     /// </summary>
     internal static class SystemCounters
     {
@@ -49,9 +49,9 @@ namespace BveDevBridge.Profiling
         {
             int pid = Process.GetCurrentProcess().Id;
             var result = new Dictionary<string, object> { { "sampled", DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) }, { "window_ms", windowMs } };
-            InstanceDataCollectionCollection clr1 = Read(".NET CLR Memory", result), gpu1 = Read("GPU Engine", result);
+            InstanceDataCollectionCollection clr1 = Read(".NET CLR Memory", result), gpu1 = Read("GPU Engine", result), cpu1 = Read("Processor Information", result);
             Thread.Sleep(windowMs);
-            InstanceDataCollectionCollection clr2 = Read(".NET CLR Memory", result), gpu2 = Read("GPU Engine", result), mem = Read("GPU Process Memory", result);
+            InstanceDataCollectionCollection clr2 = Read(".NET CLR Memory", result), gpu2 = Read("GPU Engine", result), mem = Read("GPU Process Memory", result), cpu2 = Read("Processor Information", result);
 
             string instance = ClrInstance(clr2, pid);
             if (instance != null)
@@ -78,6 +78,21 @@ namespace BveDevBridge.Profiling
                 if (a != null && b != null) clr["allocated_mb_per_s"] = Math.Round(CounterSample.Calculate(a.Sample, b.Sample) / 1048576.0, 2);
                 clr["note"] = "Updated by the CLR at each garbage collection, not continuously";
                 result["clr"] = clr;
+            }
+
+            InstanceData clock1 = cpu1?["% Processor Performance"]?["_Total"], clock2 = cpu2?["% Processor Performance"]?["_Total"];
+            InstanceData nominal = cpu2?["Processor Frequency"]?["_Total"];
+            if (clock1 != null && clock2 != null)
+            {
+                double percent = CounterSample.Calculate(clock1.Sample, clock2.Sample);
+                var clock = new Dictionary<string, object> { { "percent_of_nominal", Math.Round(percent, 1) } };
+                if (nominal != null && nominal.RawValue > 0)
+                {
+                    clock["nominal_mhz"] = nominal.RawValue;
+                    clock["average_mhz"] = Math.Round(nominal.RawValue * percent / 100);
+                }
+                clock["note"] = "Average over all busy processors; it falls when the CPU gets too hot or reaches its power limit, but also when little is running";
+                result["cpu_clock"] = clock;
             }
 
             string prefix = "pid_" + pid.ToString(CultureInfo.InvariantCulture) + "_";

@@ -65,6 +65,7 @@ public sealed partial class PluginMain
 		if (RenderProfiler.Running) FinishProfile("scenario_closed");
 		loadedSnapshotDue = false;
 		closedAt = Stopwatch.GetTimestamp();
+		snapshots.Scenarios.Closed();
 		AutoSnapshot("scenario_closing");
 	}
 
@@ -75,6 +76,8 @@ public sealed partial class PluginMain
 		if (loadedSnapshotDue && !scenarioLoading && BveHacker.IsScenarioCreated)
 		{
 			loadedSnapshotDue = false;
+			try { snapshots.Scenarios.Loaded(BveHacker.Scenario, scenarioPath, scenarioGeneration); }
+			catch (Exception ex) { Trace.WriteLine("BveDevBridge: the scenario's objects are not watched: " + ex.Message); }
 			AutoSnapshot(reloadSkipStructures ? "loaded_without_structures" : "loaded", ModelFiles.Totals());
 		}
 		if (closedAt != 0 && Stopwatch.GetTimestamp() - closedAt > 3 * Stopwatch.Frequency)
@@ -146,11 +149,16 @@ public sealed partial class PluginMain
 			{
 				resources = ResourceInventory.Collect(BveHacker.BveTypes, LoadedScenario(), scenarioGeneration);
 			}
+			Dictionary<string, object> snapshot;
 			try
 			{
-				response["snapshot"] = snapshots.Take(ProfileFiles.SafeLabel(Get(arguments, "label") as string), false, scenarioPath, scenarioGeneration, resources, SystemCounters.Last(15));
+				snapshot = snapshots.Take(ProfileFiles.SafeLabel(Get(arguments, "label") as string), false, scenarioPath, scenarioGeneration, resources, SystemCounters.Last(15));
 			}
 			finally { resources?.ReleaseReferences(); }
+			// Not asked either way: look when there is something to explain and the caller accepts a pause anyway.
+			bool walk = Get(arguments, "objects") is bool objects ? objects : resources != null && ((System.Collections.ICollection)snapshot["closed_scenarios_still_in_memory"]).Count > 0;
+			if (walk) snapshot["objects"] = WalkObjects();
+			response["snapshot"] = snapshot;
 			break;
 		}
 		case "memory_snapshots":
@@ -165,6 +173,21 @@ public sealed partial class PluginMain
 		if (ProfileFiles.LastError != null) response["file_error"] = ProfileFiles.LastError;
 		response["ok"] = true;
 		return true;
+	}
+
+	/// <summary>What still refers to closed scenarios and which .NET types take the memory. BVE stands still meanwhile.</summary>
+	private Dictionary<string, object> WalkObjects()
+	{
+		var walk = new ObjectWalk(TimeSpan.FromSeconds(10), knownName: type => !type.IsGenericType && BveHacker.BveTypes.TryGetWrapperTypeOf(type, out Type wrapper) ? "BVE." + wrapper.Name : null);
+		snapshots.Scenarios.Describe(walk);
+		walk.AddRoot("BveHacker", BveHacker);
+		walk.AddRoot("Extensions", Extensions);
+		walk.AddRoot("BveDevBridge", this);
+		foreach (Form form in Application.OpenForms) walk.AddRoot("form " + form.Name, form);
+		string[] known = { "BveEx", "BveTypes", "BveDevBridge", "ObjectiveHarmonyPatch", "TypeWrapping", "FastMember" };
+		walk.AddStaticFields(AppDomain.CurrentDomain.GetAssemblies(), type => (type.Attributes & System.Reflection.TypeAttributes.BeforeFieldInit) != 0
+			&& known.Contains(type.Assembly.GetName().Name.Split('.')[0]));
+		return walk.Run();
 	}
 
 	/// <summary>Conditions outside the scenery that limit the frame rate.</summary>

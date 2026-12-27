@@ -39,6 +39,10 @@ internal static class Program
         FastReaders();
         TablesAndCsv();
         FilesAppearComplete();
+        WalkFindsWhatHolds(int.MaxValue);
+        WalkFindsWhatHolds(0);
+        WalkRunsNoCode();
+        WalkStopsAtItsLimits();
         Console.WriteLine(checks + " checks passed");
         return 0;
     }
@@ -144,6 +148,119 @@ internal static class Program
     }
 
     /// <summary>Writes the machine code for stubs.c, which runs it.</summary>
+    private struct Inner { public int A; public object Held; }
+
+    private struct Outer { public long B; public Inner Inner; public Inner? Maybe; }
+
+    private class Base { private object hidden; public Base(object o) { hidden = o; } public bool Has => hidden != null; }
+
+    private sealed class Derived : Base { public Derived(object o) : base(o) { } }
+
+    private sealed class Part { public object Next; public byte[] Data; }
+
+    private sealed class Host
+    {
+        public event Action<string> Opened;
+        public Part Current;
+        public object Any;
+        public WeakReference Weak;
+        public void Leak(Part old) => Opened += s => old.Next = s;
+        public void Raise() => Opened?.Invoke("");
+    }
+
+    private static Dictionary<string, object> Walk(object root, IEnumerable<object> targets, object current, int compileAfter)
+    {
+        var walk = new ObjectWalk(TimeSpan.FromSeconds(20), compileAfter: compileAfter);
+        int i = 0;
+        foreach (object t in targets) walk.AddTarget("t" + i++, t);
+        walk.AddCurrent(current);
+        walk.AddRoot("root", root);
+        return walk.Run();
+    }
+
+    private static string PathOf(Dictionary<string, object> result, string name = "t0")
+        => (string)((List<Dictionary<string, object>>)result["held"]).FirstOrDefault(h => (string)h["object"] == name)?["path"];
+
+    private static void WalkFindsWhatHolds(int compileAfter)
+    {
+        object old = new Part();
+        // The case this was made for: an event handler that keeps what it captured.
+        var host = new Host { Current = new Part() };
+        host.Leak(new Part());
+        host.Leak((Part)old);
+        string path = PathOf(Walk(host, new[] { old }, null, compileAfter));
+        Check(path != null && path.StartsWith("root > Program+Host.Opened {") && path.Contains("Leak") && path.Contains("[1]") && path.EndsWith(".old"), "event handler: " + path);
+
+        // Places a reference can hide in.
+        foreach (object place in new object[]
+        {
+            new[] { null, old }, new object[,] { { null, old } }, new List<object> { old }, new Dictionary<int, object> { { 7, old } }, new Dictionary<object, int> { { old, 7 } },
+            new Derived(old), new Outer { B = 1, Inner = new Inner { A = 1, Held = old } }, new Outer { Maybe = new Inner { Held = old } }, new[] { default, new Outer { Inner = new Inner { Held = old } } },
+            new[] { new Outer { Maybe = new Inner { Held = old } } }, new Outer[,] { { default, new Outer { Maybe = new Inner { Held = old } } } }, new KeyValuePair<object, int>?[] { null, new KeyValuePair<object, int>(old, 1) },
+            Tuple.Create(1, old), new Queue<object>(new[] { old }), new Func<string>(old.ToString),
+        })
+            Check(PathOf(Walk(new Host { Any = place }, new[] { old }, null, compileAfter)) != null, "not found in " + place.GetType());
+
+        // Only a weak reference: nothing holds it.
+        Dictionary<string, object> weak = Walk(new Host { Weak = new WeakReference(old) }, new[] { old }, null, compileAfter);
+        Check(PathOf(weak) == null && ((List<string>)weak["not_found"]).Single() == "t0" && (bool)weak["complete"], "weak reference");
+
+        // Through the open scenario only as a last resort, and what both use is not counted for the closed one.
+        var shared = new Part { Data = new byte[200000] };
+        var closed = new Part { Next = new object[] { shared, new Part { Data = new byte[300000] } } };
+        host = new Host { Current = new Part { Next = new object[] { shared, closed } } };
+        path = PathOf(Walk(host, new[] { closed }, host.Current, compileAfter));
+        Check(path == "root > Program+Host.Current > Program+Part.Next > [1]", "through the open scenario: " + path);
+        host.Any = new List<object> { new object[] { closed } };
+        Dictionary<string, object> r = Walk(host, new object[] { closed }, host.Current, compileAfter);
+        Check(PathOf(r).StartsWith("root > Program+Host.Any > List<Object>._items"), "around the open scenario: " + PathOf(r));
+        double Size(string part) => (double)((Dictionary<string, object>)r[part])["mb_estimated"];
+        Check(Size("current_scenario") == 0.2 && Size("only_in_closed_scenarios") == 0.3 && Size("outside_scenarios") == 0, "sizes by owner");
+        var large = (List<Dictionary<string, object>>)r["large_objects"];
+        Check(large.Count == 2 && ((string)large[0]["at"]).EndsWith("[] > Program+Part.Data (Byte[])") && (string)large[0]["in"] == "only_in_closed_scenarios", "large arrays: " + large[0]["at"]);
+
+        // Long chains and cycles.
+        Part first = new Part(), last = first;
+        for (int i = 0; i < 200000; i++) last = (Part)(last.Next = new Part());
+        last.Next = first;
+        r = Walk(first, new object[] { last }, null, compileAfter);
+        Check((int)r["objects"] == 200001 && PathOf(r).StartsWith("root > ") && PathOf(r).Contains(" ... ") && PathOf(r).Length <= 750, "chain: " + PathOf(r));
+    }
+
+    private static class Touchy
+    {
+        public static readonly object Value = new object();
+        static Touchy() { ran = true; }
+    }
+
+    private static class Quiet { public static object Kept; }
+
+    private static bool ran;
+
+    private static void WalkRunsNoCode()
+    {
+        var old = new Part();
+        Quiet.Kept = old;
+        var walk = new ObjectWalk(TimeSpan.FromSeconds(20));
+        walk.AddTarget("t0", old);
+        walk.AddStaticFields(new[] { typeof(Program).Assembly }, t => false);
+        Check(PathOf(walk.Run()) == "static Program+Quiet.Kept" && !ran, "static field, static constructor untouched");
+        Quiet.Kept = null;
+        Check(Touchy.Value != null && ran, "the constructor would have been noticed");
+    }
+
+    private static void WalkStopsAtItsLimits()
+    {
+        object[] many = Enumerable.Range(0, 100000).Select(i => (object)new Part { Next = new Part() }).ToArray();
+        var walk = new ObjectWalk(TimeSpan.FromSeconds(20), maxObjects: 1000);
+        walk.AddRoot("root", many);
+        Dictionary<string, object> r = walk.Run();
+        Check(!(bool)r["complete"] && (int)r["objects"] < 110000, "object limit");
+        walk = new ObjectWalk(TimeSpan.Zero);
+        walk.AddRoot("root", many);
+        Check(!(bool)walk.Run()["complete"], "time limit");
+    }
+
     private static int WriteStubs(string folder)
     {
         Directory.CreateDirectory(folder);

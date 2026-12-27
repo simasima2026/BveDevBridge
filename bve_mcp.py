@@ -385,9 +385,13 @@ TOOLS = [
                        'description': 'Also list textures and meshes, so that a diff can tell new from kept ones'},
          'counters': {'type': 'boolean', 'default': True,
                       'description': 'Also read .NET generations / large objects and GPU memory from Windows (about 2 s)'},
+         'objects': {'type': 'boolean',
+                     'description': 'Also walk the .NET objects (BVE stands still for up to about 10 s): which fields still '
+                                    'refer to closed scenarios, and which types take the memory. Left out = only with '
+                                    'resources=true and when a closed scenario is still in memory'},
      }),
-     'description': 'Record process memory (current and peak), .NET heap, live Direct3D objects and optionally '
-                    'resources under a label. Never forces a garbage collection. BVE start, before/after each load '
+     'description': 'Record process memory (current and peak), .NET heap, live Direct3D objects, closed scenarios that are '
+                    'still in memory and optionally resources under a label. Never forces a garbage collection. BVE start, before/after each load '
                     'and scenario close are recorded automatically. Needs DLL 0.7.0. ' + NOTE},
     {'name': 'bve_memory_diff',
      'inputSchema': obj({'from': {'type': 'integer', 'description': 'Snapshot id'}, 'to': {'type': 'integer'}}),
@@ -1183,6 +1187,8 @@ def memory_snapshot(args):
     fields = {'resources': bool(args.get('resources', False))}
     if isinstance(args.get('label'), str):
         fields['label'] = args['label']
+    if isinstance(args.get('objects'), bool):
+        fields['objects'] = args['objects']
     return profiler('memory_snapshot', **fields)
 
 

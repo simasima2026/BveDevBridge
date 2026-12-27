@@ -6,6 +6,8 @@
 - 読み込み済みリソースの台帳（`bve_resource_stats`）と、メモリの記録・差分（`bve_memory_snapshot` / `bve_memory_diff`）を追加。
 - `bve_perf` に中央値・p99・描画の時間（全体とストラクチャ）・画面スレッドの CPU 使用率・gen2 GC を、`bve_perf_survey` に `detail` を追加。`bve_memory` の読込履歴に .x の読込数と時間を追加。
 - `bve_fcam` に存在しない軌道名を渡すと、エラーを返しながら視点だけ動いていた不具合を修正。失敗したときは元の視点のままにする。
+- `system_counters` で、CPU が実際に動いていた速さ（`cpu_clock`）も読めるようにした。
+- メモリの記録に、閉じたあともメモリに残っているシナリオ（`closed_scenarios_still_in_memory`）を追加。`objects=true` で、何がそれを参照しているかと、.NET の型ごとの容量も調べる。
 - 既存のコマンド名・引数・返り値の項目は変えていない。0.6.2 の DLL でも従来のツールは動く。
 - 詳細は [性能とメモリの測定](docs/profiling.md)。
 

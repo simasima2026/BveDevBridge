@@ -45,6 +45,7 @@ namespace BveDevBridge.Profiling
         private static FrameRecord baseline;             // running totals at the start of the current frame
         private static FrameRecord[] frames;
         private static int frameCount;
+        private static int detailFrames; // frames whose draws are in the block and model totals: also the one that is still open at a stop
         private static long deadline;
         private static ProfileDetail detail;
         private static Func<object, double> readLocation;
@@ -84,7 +85,7 @@ namespace BveDevBridge.Profiling
             label = name;
             hooks = new Dictionary<string, object>();
             frames = new FrameRecord[maxFrames];
-            frameCount = 0; warmup = WarmupFrames; frameOpen = false; cutFrom = 0;
+            frameCount = detailFrames = 0; warmup = WarmupFrames; frameOpen = false; cutFrom = 0;
             f = default; baseline = default;
             StopRequested = false; StopReason = null;
             ObjectDrawer drawer = scenario.ObjectDrawer;
@@ -342,6 +343,7 @@ namespace BveDevBridge.Profiling
             if (readLocation != null && locationSource != null) f.Location = readLocation(locationSource);
             if (readBlockMin != null && readBlockMax != null && structureDrawer != null) { f.BlockMin = readBlockMin(structureDrawer); f.BlockMaxPlus1 = readBlockMax(structureDrawer); }
             frameOpen = true;
+            if (warmup == 0) detailFrames++;
         }
 
         private static FrameRecord Totals()
@@ -446,7 +448,7 @@ namespace BveDevBridge.Profiling
                 if (blockDraws[i * 2] + blockDraws[i * 2 + 1] > 0)
                     r.Blocks.Add(new ProfileResult.BlockRow
                     {
-                        Block = inventory.Blocks[i], Frames = frameCount, Draws = blockDraws[i * 2] + blockDraws[i * 2 + 1],
+                        Block = inventory.Blocks[i], Frames = detailFrames, Draws = blockDraws[i * 2] + blockDraws[i * 2 + 1],
                         OpaqueTicks = blockTicks[i * 2], TranslucentTicks = blockTicks[i * 2 + 1], ModelDraws = blockModels[i * 2] + blockModels[i * 2 + 1],
                         Calls = blockCalls[i * 2] + blockCalls[i * 2 + 1], Triangles = blockTriangles[i * 2] + blockTriangles[i * 2 + 1],
                     });
@@ -458,7 +460,7 @@ namespace BveDevBridge.Profiling
                     : new ResourceInventory.ModelEntry { Origin = "drawn only", Path = ModelFiles.Find(unknownModels[i - inventory.Models.Count])?.Path };
                 r.Models.Add(new ProfileResult.ModelRow
                 {
-                    Model = m, Frames = frameCount, OpaqueDraws = modelDraws[i * 2], TranslucentDraws = modelDraws[i * 2 + 1],
+                    Model = m, Frames = detailFrames, OpaqueDraws = modelDraws[i * 2], TranslucentDraws = modelDraws[i * 2 + 1],
                     OpaqueTicks = modelTicks[i * 2], TranslucentTicks = modelTicks[i * 2 + 1], OpaqueCalls = modelCalls[i * 2], TranslucentCalls = modelCalls[i * 2 + 1],
                     Triangles = modelTriangles[i * 2] + modelTriangles[i * 2 + 1], EmptyDraws = modelEmpty[i * 2] + modelEmpty[i * 2 + 1],
                 });

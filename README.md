@@ -55,7 +55,7 @@ Windows 専用です。
 
 1. [Releases](../../releases) からライセンス付き DLL ZIP と `BveDevBridge-<版>.mcpb` を取得し、ZIP を展開します（旧版 v0.6.3 は DLL 単体配布）（自分でビルドする場合は「ビルド」を参照）。
 2. BVE を閉じ、`BveDevBridge.dll` を `C:\Users\Public\Documents\BveEx\2.0\Extensions\` に置きます。BveEX は拡張を既定で有効にするので、設定の変更は要りません。
-3. Claude デスクトップアプリの「設定 → 拡張機能」に `.mcpb` をドラッグして入れます。
+3. Claude デスクトップアプリの「設定 → 拡張機能」に `.mcpb` をドラッグして入れます。以前の版が入っているときは、先にその画面で削除してください。0.6.3 以前の版が残っていると、新しい版を入れても古いほうが動き続けることがありました。
 4. BVE でシナリオを開き、Claude に「`bve_ping` を実行して」と頼みます。`version` が返れば成功です。
 
 MCP を使わない場合は、CLI を直接使えます。例: `bve-cli.cmd status`、`bve-cli.cmd goto 151500`。

@@ -28,6 +28,8 @@ namespace BveDevBridge.Profiling
         private readonly ProcessStats stats;
         private int nextId = 1;
 
+        public LoadedObjects Scenarios { get; } = new LoadedObjects();
+
         public MemorySnapshots(ProcessStats stats) { this.stats = stats; }
 
         public Dictionary<string, object> Take(string label, bool automatic, string scenario, int generation, ResourceInventory resources, Dictionary<string, object> counters)
@@ -42,6 +44,7 @@ namespace BveDevBridge.Profiling
                     { "gen2_collections", GC.CollectionCount(2) }, { "server_gc", GCSettings.IsServerGC }, { "latency_mode", GCSettings.LatencyMode.ToString() } } },
                 { "d3d_objects", resources?.D3DObjects ?? ResourceInventory.CountObjects() },
             };
+            data["closed_scenarios_still_in_memory"] = Scenarios.StillAlive();
             var snapshot = new Snapshot { Id = nextId++, Data = data };
             if (counters != null) data["system_counters"] = counters;
             if (resources != null)
@@ -95,6 +98,7 @@ namespace BveDevBridge.Profiling
                 int sameMeshes = a.Meshes.Keys.Count(b.Meshes.ContainsKey);
                 d["meshes"] = new Dictionary<string, object> { { "new", b.Meshes.Count - sameMeshes }, { "gone", a.Meshes.Count - sameMeshes }, { "in_both", sameMeshes } };
             }
+            d["closed_scenarios_still_in_memory"] = b.Data["closed_scenarios_still_in_memory"]; // at the later snapshot
             d["note"] = "in_both = same address and same size in both snapshots; an address can be reused after a release. "
                 + "A rise of private memory or of the GC heap alone is not proof of a leak: compare several full reloads of the same scenario.";
             return d;

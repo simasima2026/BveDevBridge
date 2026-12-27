@@ -160,6 +160,7 @@ def main(argv=None):
     ms = sub.add_parser('memory-snapshot', help='record memory under a label (bridge 0.7.0+)')
     ms.add_argument('label', nargs='?', default='')
     ms.add_argument('--resources', action='store_true')
+    ms.add_argument('--objects', action='store_true', help='also find what still refers to closed scenarios; can take 10 s, so use it with --timeout 25')
     md = sub.add_parser('memory-diff', help='compare two snapshots, or list them (bridge 0.7.0+)')
     md.add_argument('before', type=int, nargs='?')
     md.add_argument('after', type=int, nargs='?')
@@ -253,6 +254,8 @@ def main(argv=None):
                     fields[key] = getattr(args, key)
         elif command == 'memory-snapshot':
             command, fields = 'memory_snapshot', dict(label=args.label, resources=args.resources)
+            if args.objects:
+                fields['objects'] = True
         elif command == 'memory-diff':
             if (args.before is None) != (args.after is None):
                 raise ValueError('give two snapshot ids, or none to list them')

@@ -56,6 +56,7 @@ class CliTests(unittest.TestCase):
             (['resources', 'blocks', '--from', '100', '--to', '200'], 'resource_stats',
              dict(kind='blocks', top=15, export=False, hash_budget_ms=0.0, from_m=100.0, to_m=200.0)),
             (['memory-snapshot', 'x', '--resources'], 'memory_snapshot', dict(label='x', resources=True)),
+            (['memory-snapshot', 'x', '--objects'], 'memory_snapshot', dict(label='x', resources=False, objects=True)),
             (['memory-diff'], 'memory_snapshots', {}),
             (['memory-diff', '1', '2'], 'memory_diff', {'from': 1, 'to': 2}),
             (['system-counters'], 'system_counters', {}),

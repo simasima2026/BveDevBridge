@@ -9,6 +9,7 @@
     <Compile Include="../../src/BveDevBridge/BridgeException.cs" Link="BridgeException.cs" />
     <Compile Include="../../src/BveDevBridge/Profiling/D3D9Stubs.cs" Link="D3D9Stubs.cs" />
     <Compile Include="../../src/BveDevBridge/Profiling/FastAccess.cs" Link="FastAccess.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/ObjectWalk.cs" Link="ObjectWalk.cs" />
     <Compile Include="../../src/BveDevBridge/Profiling/ProfileFiles.cs" Link="ProfileFiles.cs" />
     <Compile Include="../../src/BveDevBridge/Profiling/Statistics.cs" Link="Statistics.cs" />
     <Compile Include="../../src/BveDevBridge/Profiling/Table.cs" Link="Table.cs" />

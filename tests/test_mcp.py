@@ -374,7 +374,7 @@ class McpTests(unittest.TestCase):
                  ('bve_profile_stop', {}),
                  ('bve_profile_report', {'section': 'models', 'sort': 'triangles_per_frame', 'top': 5}),
                  ('bve_resource_stats', {'kind': 'textures', 'find_duplicates_ms': 500, 'export': True}),
-                 ('bve_memory_snapshot', {'label': 'a', 'resources': True, 'counters': False}),
+                 ('bve_memory_snapshot', {'label': 'a', 'resources': True, 'counters': False, 'objects': False}),
                  ('bve_memory_diff', {}),
                  ('bve_memory_diff', {'from': 1, 'to': 2}),
                  ('bve_memory_diff', {'from': 1}),
@@ -385,7 +385,7 @@ class McpTests(unittest.TestCase):
                                                         'memory_snapshot', 'memory_snapshots', 'memory_diff'])
         self.assertEqual((sent[2]['section'], sent[2]['sort'], sent[2]['top']), ('models', 'triangles_per_frame', 5))
         self.assertEqual((sent[3]['kind'], sent[3]['hash_budget_ms'], sent[3]['export']), ('textures', 500, True))
-        self.assertEqual((sent[4]['label'], sent[4]['resources']), ('a', True))
+        self.assertEqual((sent[4]['label'], sent[4]['resources'], sent[4]['objects']), ('a', True, False))
         self.assertEqual((sent[6]['from'], sent[6]['to']), (1, 2))
         self.assertEqual([out[i]['result']['structuredContent']['code'] for i in (17, 18)], ['BAD_ARGUMENT'] * 2)
         self.bridge.old_dll = True
