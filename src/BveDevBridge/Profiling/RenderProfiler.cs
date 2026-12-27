@@ -89,10 +89,10 @@ namespace BveDevBridge.Profiling
             StopRequested = false; StopReason = null;
             ObjectDrawer drawer = scenario.ObjectDrawer;
 
-            readLocation = FastAccess.Getter<double>(types.GetClassInfoOf<VehicleLocation>().GetSourcePropertyGetterOf(nameof(VehicleLocation.Location)).Source);
+            readLocation = Reader("location", () => FastAccess.Field<double>(types.GetClassInfoOf<VehicleLocation>().GetSourceFieldOf(nameof(VehicleLocation.Location)).Source));
             locationSource = scenario.VehicleLocation?.Src;
-            readBlockMin = FastAccess.Field<int>(types.GetClassInfoOf<StructureDrawer>().GetSourceFieldOf(nameof(StructureDrawer.MinDrawBlockIndex)).Source);
-            readBlockMax = FastAccess.Field<int>(types.GetClassInfoOf<StructureDrawer>().GetSourceFieldOf(nameof(StructureDrawer.MaxDrawBlockIndexPlus1)).Source);
+            readBlockMin = Reader("draw_range_from", () => FastAccess.Field<int>(types.GetClassInfoOf<StructureDrawer>().GetSourceFieldOf(nameof(StructureDrawer.MinDrawBlockIndex)).Source));
+            readBlockMax = Reader("draw_range_to", () => FastAccess.Field<int>(types.GetClassInfoOf<StructureDrawer>().GetSourceFieldOf(nameof(StructureDrawer.MaxDrawBlockIndexPlus1)).Source));
             structureDrawer = drawer?.StructureDrawer?.Src;
             readAllocated = AllocatedBytesReader();
 
@@ -196,6 +196,22 @@ namespace BveDevBridge.Profiling
             locationSource = structureDrawer = null;
             modelDraws = modelTicks = modelCalls = modelTriangles = modelEmpty = null;
             blockDraws = blockTicks = blockModels = blockCalls = blockTriangles = null;
+        }
+
+        /// <summary>A column that cannot be read is reported and left out; it must not stop the measurement.</summary>
+        private static Func<object, T> Reader<T>(string name, Func<Func<object, T>> build)
+        {
+            try
+            {
+                Func<object, T> reader = build();
+                hooks[name] = reader != null ? "ok" : "unavailable: unexpected type";
+                return reader;
+            }
+            catch (Exception ex)
+            {
+                hooks[name] = "unavailable: " + ex.GetType().Name + ": " + ex.Message;
+                return null;
+            }
         }
 
         // ---------- hooks ----------
@@ -324,7 +340,7 @@ namespace BveDevBridge.Profiling
             f = default;
             f.Start = now;
             if (readLocation != null && locationSource != null) f.Location = readLocation(locationSource);
-            if (readBlockMin != null && structureDrawer != null) { f.BlockMin = readBlockMin(structureDrawer); f.BlockMaxPlus1 = readBlockMax(structureDrawer); }
+            if (readBlockMin != null && readBlockMax != null && structureDrawer != null) { f.BlockMin = readBlockMin(structureDrawer); f.BlockMaxPlus1 = readBlockMax(structureDrawer); }
             frameOpen = true;
         }
 
