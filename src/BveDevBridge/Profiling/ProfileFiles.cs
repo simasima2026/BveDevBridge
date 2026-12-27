@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace BveDevBridge.Profiling
 {
@@ -32,12 +34,45 @@ namespace BveDevBridge.Profiling
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BveDevBridge", "profiles");
         }
 
+        /// <summary>Creates the folder of one measurement. Returns where it really is.</summary>
         public static string NewFolder(string kind, string label)
         {
             string name = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + "_" + kind;
             string safe = SafeLabel(label);
-            return Path.Combine(Root, safe.Length == 0 ? name : name + "_" + safe);
+            string folder = Path.Combine(Root, safe.Length == 0 ? name : name + "_" + safe);
+            try { Directory.CreateDirectory(folder); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return folder; } // reported by the write that follows
+            return RealPath(folder);
         }
+
+        /// <summary>
+        /// Windows redirects what a program in a store package writes below AppData, and BVE belongs to the package when the
+        /// packaged app started it. Explorer does not see the redirected files under the path that was asked for.
+        /// </summary>
+        internal static string RealPath(string folder)
+        {
+            const uint shareAll = 7, openExisting = 3, backupSemantics = 0x02000000;
+            try
+            {
+                using (SafeFileHandle handle = CreateFileW(folder, 0, shareAll, IntPtr.Zero, openExisting, backupSemantics, IntPtr.Zero))
+                {
+                    if (handle.IsInvalid) return folder;
+                    var path = new StringBuilder(1024);
+                    uint length = GetFinalPathNameByHandleW(handle, path, (uint)path.Capacity, 0);
+                    return length == 0 || length >= path.Capacity ? folder : WithoutPrefix(path.ToString());
+                }
+            }
+            catch (Exception ex) when (ex is DllNotFoundException || ex is EntryPointNotFoundException) { return folder; }
+        }
+
+        internal static string WithoutPrefix(string path)
+            => path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? @"\\" + path.Substring(8) : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path.Substring(4) : path;
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint length, uint flags);
 
         internal static string SafeLabel(string label)
         {

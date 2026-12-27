@@ -142,6 +142,8 @@ internal static class Program
             while (!File.Exists(Path.Combine(folder, "summary.json")) && clock.Elapsed.TotalSeconds < 10) Thread.Sleep(10);
             byte[] csv = File.ReadAllBytes(Path.Combine(folder, "a.csv"));
             Check(csv[0] == 0xEF && File.ReadAllBytes(Path.Combine(folder, "summary.json"))[0] == '{', "BOM only in CSV files");
+            Check(ProfileFiles.RealPath(folder).EndsWith(Path.GetFileName(folder)) && Directory.Exists(ProfileFiles.RealPath(folder)), "the reported folder exists");
+            Check(ProfileFiles.WithoutPrefix(@"\\?\C:\a") == @"C:\a" && ProfileFiles.WithoutPrefix(@"\\?\UNC\s\a") == @"\\s\a" && ProfileFiles.WithoutPrefix("/a") == "/a", "path prefix");
             Check(Directory.GetFiles(folder, "*.tmp").Length == 0 && ProfileFiles.LastError == null, "no temporary file stays");
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }

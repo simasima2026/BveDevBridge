@@ -83,7 +83,7 @@ BVE 6.0.7554.619 と BveEX 2.1.51225.1 では、シナリオを読み直すた�
 
 ## ファイル
 
-結果は `%LOCALAPPDATA%\BveDevBridge\profiles\<日時>_...\` に書きます。`summary.json` が現れたら、ほかのファイルもそろっています。モデルの一覧にはファイルの絶対パスが入るので、人に渡す前に確かめてください。自動では消えません。
+結果は `%LOCALAPPDATA%\BveDevBridge\profiles\<日時>_...\` に書きます。ストアアプリ形式の Claude デスクトップから BVE を起動した場合は、Windows が書き込み先を `%LOCALAPPDATA%\Packages\Claude_<文字列>\LocalCache\Local\BveDevBridge\profiles\` に振り替えます。結果の `files` には実際の場所が入ります。振り替えられた場所のファイルは、Claude デスクトップを削除すると消えるおそれがあります。`summary.json` が現れたら、ほかのファイルもそろっています。モデルの一覧にはファイルの絶対パスが入るので、人に渡す前に確かめてください。自動では消えません。
 
 保存先は、BVE を起動するときの環境変数 `BVE_DEV_BRIDGE_PROFILE_DIR`（ローカルの絶対パス）で変えられます。
 
