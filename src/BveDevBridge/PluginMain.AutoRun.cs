@@ -122,6 +122,9 @@ public sealed partial class PluginMain
 			Punctual = !(Get(arguments, "on_time") is bool onTime) || onTime,
 		};
 		if (arguments.ContainsKey("max_speed_kmh")) options.MaxSpeed = Within(arguments, "max_speed_kmh", 0, 5, 500) / 3.6;
+		var air = new AirBrakeSetting { Forget = Choice(arguments, "air_brake", "keep", "auto") == "auto" };
+		if (arguments.ContainsKey("air_brake_below_kmh")) air.Below = Within(arguments, "air_brake_below_kmh", 0, 0, 60) / 3.6;
+		if (arguments.ContainsKey("air_brake_fill_s")) air.Fill = Within(arguments, "air_brake_fill_s", 5, 0.1, 15);
 		bool fast = Get(arguments, "fast_forward") is bool f && f;
 		int? panel = arguments.ContainsKey("atc_speed_panel") ? (int)Within(arguments, "atc_speed_panel", 0, 0, 1023) : (int?)null;
 		NotchTape replay = mode == RunMode.Replay ? ReadTape(Get(arguments, "notches") as string) : null;
@@ -151,7 +154,7 @@ public sealed partial class PluginMain
 		var settings = arguments.Where(a => !Envelope.Contains(a.Key)).ToDictionary(a => a.Key, a => a.Value);
 		autoRun = new AutoRunner(BveHacker.BveTypes, scenario, BveHacker.InputManager, mode, options, fast, panel, replay,
 			_ => (x, driver) => untilLocation.HasValue && x.Location >= untilLocation || untilStation.HasValue && driver.Phase == RunPhase.Waiting && driver.Target.Index == untilStation,
-			vehicle, Get(arguments, "label") as string, settings);
+			vehicle, Get(arguments, "label") as string, settings, air);
 		autoRunOwner = lease != null && lease.Active ? lease.Owner : null;
 	}
 

@@ -16,6 +16,17 @@ namespace BveDevBridge.AutoRun
 
         public readonly int PowerNotches, BrakeNotches, FirstBrake;
         public double BrakeDelay = 1.0;             // from moving the handle to the train slowing down [s]
+
+        // Most electric trains brake with the motors and hand over to the air brake shortly before they stop. BVE does that at
+        // once: the electric brake is gone, and the brake cylinders still have to fill.
+        /// <summary>Speed of the change to the air brake [m/s]; 0 = the brake stays the same down to the stop.</summary>
+        public double AirBelow { get; private set; } = 10 / 3.6;
+        /// <summary>From empty cylinders to the full brake [s].</summary>
+        public double AirFill { get; private set; } = 5;
+        /// <summary>How fast the air brake comes up [m/s2 per s].</summary>
+        public double AirRise => Brake(BrakeNotches) / AirFill;
+        private string belowFrom = "assumed", fillFrom = "assumed";
+
         private readonly double[] brake;            // [notch] deceleration on level track without running resistance [m/s2]
         private readonly bool[] brakeSeen;
         private readonly double[] accel = new double[80];
@@ -33,6 +44,20 @@ namespace BveDevBridge.AutoRun
             brakeSeen = new bool[brakeNotches + 1];
             for (int n = 1; n <= brakeNotches; n++) brake[n] = fullBrake * n / brakeNotches;
             for (int i = 0; i < accel.Length; i++) accel[i] = startAccel * Math.Min(1, 30 / Math.Max(1, i * Bin));
+        }
+
+        /// <summary>What BVE's data of the vehicle say. A value that makes no sense is left out.</summary>
+        public void ReadAir(double below, double fill)
+        {
+            if (belowFrom != "setting" && below >= 0 && below <= 60 / 3.6) { AirBelow = below; belowFrom = "vehicle"; }
+            if (fillFrom != "setting" && fill >= 0.2 && fill <= 15) { AirFill = fill; fillFrom = "vehicle"; }
+        }
+
+        /// <summary>What the user wants for this vehicle; kept in its file. Null = no wish.</summary>
+        public void SetAir(double? below, double? fill)
+        {
+            if (below.HasValue) { AirBelow = below.Value; belowFrom = "setting"; }
+            if (fill.HasValue) { AirFill = fill.Value; fillFrom = "setting"; }
         }
 
         public double Brake(int notch) => brake[Math.Max(0, Math.Min(BrakeNotches, notch))];
@@ -110,26 +135,38 @@ namespace BveDevBridge.AutoRun
         public string Save()
         {
             var lines = new List<string> { "notches," + PowerNotches + "," + BrakeNotches + "," + FirstBrake, "coast," + Text(coastFactor) };
+            if (belowFrom == "setting") lines.Add("air_below," + Text(AirBelow));
+            if (fillFrom == "setting") lines.Add("air_fill," + Text(AirFill));
             for (int n = 1; n <= BrakeNotches; n++) if (brakeSeen[n]) lines.Add("brake," + n + "," + Text(brake[n]));
             for (int i = 0; i < accel.Length; i++) if (accelSeen[i]) lines.Add("accel," + i + "," + Text(accel[i]));
             return string.Join("\n", lines);
         }
 
         /// <summary>False, with nothing changed, when the text belongs to another vehicle or cannot be read.</summary>
-        public bool Load(string text)
+        /// <param name="ownAir">False: leave out what the user once set for the air brake.</param>
+        public bool Load(string text, bool ownAir = true)
         {
             var values = new List<KeyValuePair<string[], double>>();
+            double? below = null, fill = null;
             foreach (string line in (text ?? "").Split('\n'))
             {
                 string[] c = line.Trim().Split(',');
                 if (c[0] == "notches") { if (line.Trim() != "notches," + PowerNotches + "," + BrakeNotches + "," + FirstBrake) return false; continue; }
+                if (c[0] == "air_below" || c[0] == "air_fill")
+                {
+                    bool isBelow = c[0] == "air_below";
+                    if (!double.TryParse(c[c.Length - 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double set) || !(set >= (isBelow ? 0 : 0.1) && set <= 20)) return false;
+                    if (isBelow) below = set; else fill = set;
+                    continue;
+                }
                 if (c[0] != "coast" && c[0] != "brake" && c[0] != "accel") continue; // also signal speeds, read by somebody else
                 if (!double.TryParse(c[c.Length - 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || !(v > 0 && v < 10)) return false;
                 int index = 0;
                 if (c[0] != "coast" && (c.Length != 3 || !int.TryParse(c[1], out index) || index < 0 || index >= (c[0] == "brake" ? brake.Length : accel.Length))) return false;
                 values.Add(new KeyValuePair<string[], double>(new[] { c[0], index.ToString(CultureInfo.InvariantCulture) }, v));
             }
-            if (values.Count == 0) return false;
+            if (values.Count == 0 && below == null && fill == null) return false;
+            if (ownAir) SetAir(below, fill);
             foreach (KeyValuePair<string[], double> kv in values)
             {
                 int i = int.Parse(kv.Key[1], CultureInfo.InvariantCulture);
@@ -149,6 +186,7 @@ namespace BveDevBridge.AutoRun
             { "brake_kmh_s", brake.Skip(1).Select(b => Math.Round(b * 3.6, 2)).ToArray() },
             { "brake_measured", brakeSeen.Skip(1).ToArray() },
             { "accel_points_measured", accelSeen.Count(s => s) }, { "coast_factor", Math.Round(coastFactor, 2) },
+            { "air_brake", new Dictionary<string, object> { { "below_kmh", Math.Round(AirBelow * 3.6, 1) }, { "fill_s", Math.Round(AirFill, 1) }, { "below_from", belowFrom }, { "fill_from", fillFrom } } },
         };
     }
 }

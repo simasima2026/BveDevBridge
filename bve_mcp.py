@@ -411,6 +411,11 @@ TOOLS = [
          'arrive_early_s': {'type': 'number', 'default': 5}, 'max_speed_kmh': {'type': 'number'},
          'margin_kmh': {'type': 'number', 'default': 3, 'description': 'start: stay this much below limits'},
          'deceleration_kmh_s': {'type': 'number', 'default': 1.6, 'description': 'start: planned braking for stops'},
+         'air_brake_below_kmh': {'type': 'number', 'description': 'start: speed at which the electric brake hands over to the air brake; 0 = no such '
+                                                                  'change. Read from the vehicle when left out; a value given once is kept for this vehicle'},
+         'air_brake_fill_s': {'type': 'number', 'description': 'start: seconds until the air brake is fully up. Read from the vehicle when left out; kept too'},
+         'air_brake': {'type': 'string', 'enum': ['keep', 'auto'], 'default': 'keep',
+                       'description': 'start: auto = forget the two values given earlier and use the data of the vehicle'},
          'atc': {'type': 'string', 'enum': ['follow', 'ahead'], 'default': 'follow',
                  'description': 'start: follow = let the cab-signal plugin brake for a lower signal; ahead = brake before reaching it'},
          'atc_speed_panel': {'type': 'integer', 'description': 'start: ATS panel index that shows the cab-signal speed in km/h. '
@@ -1134,7 +1139,8 @@ def needs(version, result):
 
 
 AUTO_RUN_START = {'mode': str, 'until_station': (str, int), 'until_m': float, 'fast_forward': bool, 'on_time': bool, 'arrive_early_s': float,
-                  'max_speed_kmh': float, 'margin_kmh': float, 'deceleration_kmh_s': float, 'atc': str, 'atc_speed_panel': int, 'notches': str, 'label': str}
+                  'max_speed_kmh': float, 'margin_kmh': float, 'deceleration_kmh_s': float,
+                  'air_brake_below_kmh': float, 'air_brake_fill_s': float, 'air_brake': str, 'atc': str, 'atc_speed_panel': int, 'notches': str, 'label': str}
 AUTO_RUN_REPORT = {'section': str, 'event': str, 'from': int, 'count': int, 'from_m': float, 'to_m': float}
 
 

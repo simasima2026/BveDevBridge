@@ -176,6 +176,9 @@ def main(argv=None):
     ar.add_argument('--max-speed', dest='max_speed_kmh', type=finite)
     ar.add_argument('--margin', dest='margin_kmh', type=finite)
     ar.add_argument('--deceleration', dest='deceleration_kmh_s', type=finite)
+    ar.add_argument('--air-brake-below', dest='air_brake_below_kmh', type=finite, help='speed at which the electric brake hands over to the air brake [km/h], 0 = none')
+    ar.add_argument('--air-brake-fill', dest='air_brake_fill_s', type=finite, help='seconds until the air brake is fully up')
+    ar.add_argument('--air-brake', choices=['keep', 'auto'], help='auto = back to the data of the vehicle')
     ar.add_argument('--atc', choices=['follow', 'ahead'])
     ar.add_argument('--atc-speed-panel', type=int)
     ar.add_argument('--notches', help='with --mode replay: path of a notches.csv')
@@ -293,7 +296,7 @@ def main(argv=None):
         elif command == 'auto-run':
             command = 'auto_run_' + args.action
             names = {'start': ('mode', 'until_station', 'until_m', 'fast_forward', 'on_time', 'arrive_early_s', 'max_speed_kmh', 'margin_kmh',
-                               'deceleration_kmh_s', 'atc', 'atc_speed_panel', 'notches', 'label'),
+                               'deceleration_kmh_s', 'air_brake_below_kmh', 'air_brake_fill_s', 'air_brake', 'atc', 'atc_speed_panel', 'notches', 'label'),
                      'report': ('section', 'event', 'from', 'count', 'from_m', 'to_m')}.get(args.action, ())
             fields = {k: getattr(args, k) for k in names if getattr(args, k) is not None}
             if fields.get('until_station', '').isdigit():

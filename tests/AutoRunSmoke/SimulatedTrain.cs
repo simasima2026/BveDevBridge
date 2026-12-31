@@ -12,6 +12,11 @@ internal sealed class SimulatedTrain
     public readonly Line Line;
     public readonly int PowerNotches = 10, BrakeNotches = 8, Holding = 1;
     public double FullBrake = 0.75, StartAccel = 0.46, ConstantPowerFrom = 70 / 3.6, Resistance = 1.0, Lag = 0.5;
+    /// <summary>Below this speed the electric brake gives way to the air brake, which first has to fill its cylinders. 0 = no such change.</summary>
+    public double AirBelow, AirFillSeconds = 3.4;
+    /// <summary>The part of the brake that is air all the time: cars without motors.</summary>
+    public double AirPart;
+    private double air;
     public bool Atc = true;
     public Func<int, double, int> SignalAt = (section, seconds) => 7;  // section, time -> signal index
     public double[] SpeedOf = { 0, 30, 70, 110, 160, 210, 240, 260 };
@@ -46,7 +51,7 @@ internal sealed class SimulatedTrain
     public TrainState State => new TrainState
     {
         Time = Time, Location = Location, Speed = Speed, Power = Power, Brake = Brake, SystemBrake = Math.Max(Brake, AtcBrake), DoorsClosed = !DoorsOpen,
-        NextStation = Station, AtcLimit = AtcLimit, Emergency = Emergency,
+        NextStation = Station, AtcLimit = AtcLimit, Emergency = Emergency, AirShare = AirBelow > 0 ? air / FullBrake : 0,
     };
 
     public void Step(int ms, in Command c)
@@ -60,6 +65,12 @@ internal sealed class SimulatedTrain
 
         double pull = StartAccel * power / PowerNotches * Math.Min(1, ConstantPowerFrom / Math.Max(0.1, Speed));
         double push = Emergency ? 1.1 : FullBrake * brake / BrakeNotches;
+        if (AirBelow > 0 && !Emergency)
+        {
+            double electric = Speed > AirBelow ? push * (1 - AirPart) : 0; // BVE switches it off all at once
+            air += Math.Max(-dt / AirFillSeconds * 1.6 * FullBrake, Math.Min(dt / AirFillSeconds * FullBrake, push - electric - air));
+            push = electric + air;
+        }
         double wanted = pull - push;
         Force += (wanted - Force) * Math.Min(1, dt / Lag);
         double kmh = Speed * 3.6;

@@ -15,6 +15,14 @@ namespace BveDevBridge.AutoRun
 {
     internal enum RunMode { Plan, Record, Replay }
 
+    /// <summary>What the user said about the change from the electric to the air brake.</summary>
+    internal struct AirBrakeSetting
+    {
+        public double? Below;   // [m/s]
+        public double? Fill;    // [s]
+        public bool Forget;     // back to what the vehicle's data say
+    }
+
     /// <summary>
     /// Connects the driver and the recorder to BVE: reads the train, the signals and the timetable, moves the handles, and
     /// writes the results. Everything runs on BVE's own thread, once per simulation step.
@@ -35,6 +43,8 @@ namespace BveDevBridge.AutoRun
         private readonly bool fastForward, plugin;
         private readonly int atcPanel, atcInUsePanel, emergencyNotch;
         private readonly string vehicleFile;
+        private readonly BcValve motorBrake, trailerBrake;
+        private double motorCars, trailerCars, fullPressure;
         private readonly Dictionary<string, object> settings;
 
         private readonly TimeManager time;
@@ -66,7 +76,7 @@ namespace BveDevBridge.AutoRun
         public string End { get; private set; }
 
         public AutoRunner(BveTypeSet types, Scenario scenario, InputManager input, RunMode mode, RunOptions options, bool fastForward, int? atcSpeedPanel, NotchTape replay,
-            Func<Line, Func<TrainState, Driver, bool>> goal, string vehiclePath, string label, Dictionary<string, object> settings)
+            Func<Line, Func<TrainState, Driver, bool>> goal, string vehiclePath, string label, Dictionary<string, object> settings, AirBrakeSetting air)
         {
             this.mode = mode; this.options = options; this.fastForward = fastForward; this.settings = settings;
             time = scenario.TimeManager;
@@ -94,9 +104,13 @@ namespace BveDevBridge.AutoRun
             vehicleFile = VehicleFile(vehiclePath);
             if (vehicleFile != null && File.Exists(vehicleFile))
             {
-                try { string text = File.ReadAllText(vehicleFile); if (train.Load(text)) speeds.Load(text); }
+                try { string text = File.ReadAllText(vehicleFile); if (train.Load(text, !air.Forget)) speeds.Load(text); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
             }
+            train.SetAir(air.Below, air.Fill);
+            motorBrake = vehicle.Instruments.BrakeSystem.MotorCarBrake.BcValve;
+            trailerBrake = vehicle.Instruments.BrakeSystem.TrailerCarBrake.BcValve;
+            ReadAirBrake(vehicle);
 
             Read();
             startTime = now.Time; startLocation = now.Location;
@@ -160,6 +174,34 @@ namespace BveDevBridge.AutoRun
             return line;
         }
 
+        /// <summary>When the electric brake is switched off, and how long the brake cylinders take from empty to full.</summary>
+        private void ReadAirBrake(Vehicle vehicle)
+        {
+            double below = -1, fill = -1;
+            try
+            {
+                CarInfo motors = vehicle.Dynamics.MotorCar, trailers = vehicle.Dynamics.TrailerCar;
+                motorCars = Math.Max(0, motors.Count); trailerCars = Math.Max(0, trailers.Count);
+                below = motorCars > 0 ? vehicle.Instruments.Electricity.Breaker.RegenerationLimit : 0;
+                BrakeBlenderBase blender = vehicle.Instruments.BrakeSystem.BrakeBlender;
+                double full = vehicle.Instruments.BrakeSystem.BrakeController.MaximumPressure;
+                if (blender != null && blender.SapBcRatio > 0) full = (full - blender.SapBcOffset) * blender.SapBcRatio;
+                // The valve lets air through in proportion to the root of the difference in pressure.
+                double push = Math.Sqrt(Math.Max(full * 0.2, motorBrake.MrPressure.Value - full / 2));
+                fill = full / (motorBrake.ApplySpeed * push) + 0.5; // and a moment until the valve and the pistons move
+                fullPressure = full;
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { } // another kind of brake: the assumed values stay
+            train.ReadAir(below, fill);
+        }
+
+        private double AirShare()
+        {
+            if (!(fullPressure > 0) || motorCars + trailerCars <= 0) return 0;
+            double pressure = (motorBrake.Pressure.Value * motorCars + (trailerCars > 0 ? trailerBrake.Pressure.Value * trailerCars : 0)) / (motorCars + trailerCars);
+            return Math.Max(0, Math.Min(1, pressure / fullPressure));
+        }
+
         private static int TimeOfDay(int ms) => ms > 0 && ms < 2 * 86400000 ? ms : -1;
 
         private static IEnumerable<string> Modules()
@@ -189,6 +231,7 @@ namespace BveDevBridge.AutoRun
                 Time = time.TimeMilliseconds, Location = location.Location, Speed = location.Speed, Power = handles.Power, Brake = own, SystemBrake = Math.Max(own, system),
                 Emergency = system >= emergencyNotch, DoorsClosed = doors.AreAllClosed, NextStation = stations.CurrentIndex + 1, AtcLimit = double.NaN,
             };
+            if (driver != null && now.Brake > 0 && now.Speed > 0 && now.Speed < 20) now.AirShare = AirShare();
             int[] panel = atcPanel >= 0 ? ats.PanelArray : null;
             if (panel != null && atcPanel < panel.Length && (atcInUsePanel < 0 || panel[atcInUsePanel] != 0)) now.AtcLimit = panel[atcPanel] / 3.6;
         }

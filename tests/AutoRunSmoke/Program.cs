@@ -38,7 +38,7 @@ internal static class Program
         bool print = args.Contains("print");
         if (print) trace = new Queue<string>();
         if (args.Length == 2) watch = double.Parse(args[1]);
-        foreach (var test in new Action<bool>[] { HighSpeed, TrainAhead, Conventional, Replay, OtherSteps, WeakBrakes, StartBetweenStations, Overrun, SignalNeverClears, Until, VehicleFile, TapeFile, LineLookups })
+        foreach (var test in new Action<bool>[] { HighSpeed, TrainAhead, Conventional, Replay, OtherSteps, WeakBrakes, AirBrakeAtTheEnd, StopsOfManyTrains, StartBetweenStations, Overrun, SignalNeverClears, Until, VehicleFile, TapeFile, LineLookups })
         {
             var clock = Stopwatch.StartNew();
             test(print);
@@ -278,6 +278,54 @@ internal static class Program
         StoppedEverywhere(r, 0.6, 600) /* too weak for this timetable */;
     }
 
+    /// <summary>As seen on BVE 6: the electric brake fades out at 11 km/h and the air brake needs seconds to take over.</summary>
+    private static void AirBrakeAtTheEnd(bool print)
+    {
+        foreach (double fill in new[] { 0.8, 2, 3.4, 5, 7 })
+        {
+            Line line = HighSpeedLine();
+            var train = new SimulatedTrain(line) { FullBrake = 0.7, AirBelow = 10 / 3.6, AirFillSeconds = fill };
+            train.SignalAt = StepsBeforeStops(line);
+            train.StandAt(0, 5000);
+            Result r = Drive(train);
+            if (print) Console.WriteLine("air brake fills in " + fill + " s");
+            Report(print, r);
+            Check(r.Driver.End == "terminal", "end is " + r.Driver.End);
+            StoppedEverywhere(r, 0.6, 30);
+        }
+    }
+
+    /// <summary>One stop each of trains with weak and strong, quick and slow brakes, on the level and on a grade.</summary>
+    private static void StopsOfManyTrains(bool print)
+    {
+        foreach (bool told in new[] { true, false }) // told = the vehicle's data say when and how the air brake takes over
+            foreach (double full in new[] { 0.55, 0.7, 0.9, 1.1 })
+                foreach (double fill in new[] { 0, 2, 3.5, 5, 6.5 })
+                    foreach (double part in new[] { 0, 0.5 })
+                        foreach (double from in new[] { 60, 110, 160.0 })
+                            foreach (double grade in new[] { -12, 0, 12.0 })
+                            {
+                                if (full + grade * 0.0098 < 0.51) continue; // cannot keep to the planned braking
+                                if (!told && (fill > 5 || grade < 0)) continue;
+                                double below = fill > 0 ? 10 / 3.6 : 0;
+                                var line = new Line
+                                {
+                                    TrainLength = 200, Sections = new double[] { 0, 6100 }, LimitAt = new double[0], Limit = new double[0],
+                                    Stops = new[] { new Stop { Name = "X", Location = 6000, Min = 5980, Max = 6020, Arrival = -1, Departure = -1, Terminal = true, HasDoors = false } },
+                                    Gradient = Enumerable.Repeat((float)grade, 400).ToArray(),
+                                };
+                                var train = new SimulatedTrain(line) { FullBrake = full, AirBelow = below, AirFillSeconds = Math.Max(0.1, fill), AirPart = part, Location = 3000, Speed = from / 3.6, Time = At(10, 0), Atc = false };
+                                var model = new VehicleModel(10, 8, 1);
+                                if (told) model.ReadAir(below, Math.Max(0.5, fill));
+                                var driver = new Driver(line, model, new RunOptions { MaxSpeed = from / 3.6 }, new SignalSpeeds(), train.Signal);
+                                for (int n = 0; n < 30000 && driver.Phase != RunPhase.Finished; n++) train.Step(16, driver.Step(train.State));
+                                double error = train.Location - 6000;
+                                string what = $"told {told} full {full} fill {fill} air part {part} from {from} grade {grade}: {error:0.00} m";
+                                if (print) Console.WriteLine(what);
+                                Check(driver.End == "terminal" && Math.Abs(error) <= 0.35, what + " " + driver.End);
+                            }
+    }
+
     private static void StartBetweenStations(bool print)
     {
         Line line = HighSpeedLine();
@@ -342,6 +390,22 @@ internal static class Program
         Check(again.Of(3) == 30.5 && double.IsInfinity(again.Of(4)) && again.Of(0) == 0, "signal speeds");
         foreach (string bad in new[] { null, "", "signal,3,20", "notches,5,8,2\ncoast,1", "notches,10,8,2\nbrake,9,0.5", "notches,10,8,2\nbrake,3,-1", "notches,10,8,2\naccel,x,1", "notches,10,8,2\ncoast,NaN" })
             Check(!new VehicleModel(10, 8, 2).Load(bad), "accepted: " + bad);
+
+        // The change to the air brake: what the user set stays, what the vehicle's data say is read again every time.
+        b.ReadAir(12 / 3.6, 4);
+        Check(Math.Abs(b.AirBelow - 12 / 3.6) < 1e-9 && b.AirFill == 4 && !b.Save().Contains("air_"), "air brake of the vehicle");
+        b.ReadAir(-1, double.NaN); b.ReadAir(90 / 3.6, 100);
+        Check(Math.Abs(b.AirBelow - 12 / 3.6) < 1e-9 && b.AirFill == 4, "senseless air brake values taken");
+        b.SetAir(0, null);
+        var c = new VehicleModel(10, 8, 2);
+        Check(c.Load(b.Save()), "file with a setting refused");
+        c.ReadAir(12 / 3.6, 3);
+        Check(c.AirBelow == 0 && c.AirFill == 3, "setting for the air brake lost: " + b.Save());
+        var d = new VehicleModel(10, 8, 2);
+        Check(d.Load(b.Save(), false), "file refused");
+        d.ReadAir(12 / 3.6, 3);
+        Check(d.AirBelow > 3 && Math.Abs(d.Brake(6) - 0.6) < 0.01, "setting not forgotten, or more than it");
+        Check(!new VehicleModel(10, 8, 2).Load("notches,10,8,2\nair_below,-1") && !new VehicleModel(10, 8, 2).Load("notches,10,8,2\nair_fill,x"), "accepted a bad air brake value");
     }
 
     private static void TapeFile(bool print)
