@@ -76,7 +76,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		};
 	}
 
-	internal const string BridgeVersion = "0.7.0";
+	internal const string BridgeVersion = "0.8.0";
 
 	private readonly BridgeDiagnostics diagnostics = BridgeDiagnostics.Open();
 
@@ -124,9 +124,9 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 
 	private string scenarioPath;
 
-	private static readonly HashSet<string> Mutating = new HashSet<string> { "goto", "speed", "pause", "reload", "fcam", "camera", "load_dialog", "load_policy", "open_scenario", "time", "light", "draw_range", "profile_start", "profile_cut", "profile_stop" };
+	private static readonly HashSet<string> Mutating = new HashSet<string> { "goto", "speed", "pause", "reload", "fcam", "camera", "load_dialog", "load_policy", "open_scenario", "time", "light", "draw_range", "profile_start", "profile_cut", "profile_stop", "auto_run_start", "auto_run_stop", "model_trial" };
 
-	private static readonly HashSet<string> LoadSafe = new HashSet<string> { "load_errors", "load_dialog", "load_policy", "claim", "release", "memory", "sheet", "last_screenshot", "open_scenario", "diff", "perf", "profile_stop", "profile_report", "system_counters", "memory_snapshot", "memory_snapshots", "memory_diff" };
+	private static readonly HashSet<string> LoadSafe = new HashSet<string> { "load_errors", "load_dialog", "load_policy", "claim", "release", "memory", "sheet", "last_screenshot", "open_scenario", "diff", "perf", "profile_stop", "profile_report", "system_counters", "memory_snapshot", "memory_snapshots", "memory_diff", "auto_run_status", "auto_run_report" };
 
 	private HarmonyPatch panelDrawPrefix;
 
@@ -193,6 +193,8 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		{
 			DisposeProfiling();
 		}
+		autoRun?.Finish("bve_closing");
+		modelTrial?.Clear();
 		BveHacker.ScenarioOpened -= new ScenarioOpenedEventHandler(OnScenarioOpened);
 		BveHacker.ScenarioClosed -= new ScenarioClosedEventHandler(OnScenarioClosed);
 		BveHacker.ScenarioCreated -= new ScenarioCreatedEventHandler(OnScenarioCreated);
@@ -235,6 +237,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 			{
 				diagnostics?.Record(BridgeDiagnostics.Event.Draw);
 				perf.OnFrame();
+				AutoRunFrame();
 				capture.OnFrameDrawn();
 				Interlocked.Exchange(ref lastFrame, capture.FrameCount);
 				RefreshPing();
@@ -323,6 +326,8 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		diagnostics?.Record(BridgeDiagnostics.Event.ScenarioClosed);
 		if (loads.AwaitingSettle) loads.OnAborted();
 		ProfilingScenarioClosed();
+		autoRun?.Finish("scenario_closed");
+		modelTrial?.Clear();
 		scenarioLoading = true;
 		PublishPing(scenario: false);
 	}
@@ -382,6 +387,10 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		response["scenario_path"] = pingSnapshot.ScenarioPath;
 		Lease current = pingSnapshot.Lease;
 		response["lease"] = current != null && current.Active ? current.Describe() : null;
+		if (autoRun != null && autoRun.Running)
+		{
+			response["auto_run"] = true;
+		}
 		if (Profiling.RenderProfiler.Running)
 		{
 			response["profiling"] = true; // frame times are higher than usual while hooks are installed
@@ -442,6 +451,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 		{
 			EnsureTimer();
 		}
+		AutoRunTick();
 		Poll();
 	}
 
@@ -464,6 +474,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 			WatchLoadDialog();
 			StartPendingOpen();
 			WatchProfiling();
+			WatchAutoRun();
 			RefreshPing();
 			for (int i = 0; i < 8; i++)
 			{
@@ -867,6 +878,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 				return;
 			}
 			CheckLease(command, arguments);
+			EndAutoRunBefore(command);
 			if (command == "load_errors" || command == "load_dialog" || command == "load_policy")
 			{
 				LoadCommands(command, arguments, response);
@@ -924,7 +936,7 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 				response["ok"] = true;
 				return;
 			}
-			if (ProfilingCommands(command, arguments, response))
+			if (ProfilingCommands(command, arguments, response) || AutoRunCommands(command, arguments, response) || ModelTrialCommands(command, arguments, response))
 			{
 				return;
 			}
@@ -1193,6 +1205,10 @@ public sealed partial class PluginMain : AssemblyPluginBase, IExtension
 			if (drawRange.Active)
 			{
 				response["draw_range_override"] = new Dictionary<string, object> { { "front_m", drawRange.Front }, { "back_m", drawRange.Back } };
+			}
+			if (modelTrial != null && modelTrial.Count > 0)
+			{
+				response["model_trials"] = modelTrial.Count; // what is on the screen is not only what the scenario has read
 			}
 			response["camera"] = view.Describe();
 			response["lease"] = lease != null && lease.Active ? lease.Describe() : null;

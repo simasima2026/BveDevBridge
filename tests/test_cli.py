@@ -60,6 +60,14 @@ class CliTests(unittest.TestCase):
             (['memory-diff'], 'memory_snapshots', {}),
             (['memory-diff', '1', '2'], 'memory_diff', {'from': 1, 'to': 2}),
             (['system-counters'], 'system_counters', {}),
+            (['auto-run', 'start', '--until-station', '12', '--fast-forward', '--not-on-time'], 'auto_run_start',
+             dict(until_station=12, fast_forward=True, on_time=False)),
+            (['auto-run', 'start', '--until-station', '高崎', '--label', 'a'], 'auto_run_start', dict(until_station='高崎', label='a')),
+            (['auto-run', 'status', '--label', 'ignored'], 'auto_run_status', {}),
+            (['auto-run', 'report', '--section', 'events', '--from', '40'], 'auto_run_report', {'section': 'events', 'from': 40}),
+            (['model-trial', 'load', '--structure', 'wall'], 'model_trial', dict(action='load', structure='wall')),
+            (['model-trial', 'load-changed'], 'model_trial', dict(action='load_changed')),
+            (['model-trial', 'show', '--original'], 'model_trial', dict(action='show', visible=False)),
         ]
         for argv, command, fields in cases:
             with patch.object(bve_cli, 'request', return_value=dict(ok=True)) as sent, contextlib.redirect_stdout(io.StringIO()):

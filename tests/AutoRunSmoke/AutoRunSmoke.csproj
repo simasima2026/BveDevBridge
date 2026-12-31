@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The parts of the automatic run that know nothing about BVE. -->
+    <Compile Include="../../src/BveDevBridge/BridgeException.cs" Link="BridgeException.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/ProfileFiles.cs" Link="ProfileFiles.cs" />
+    <Compile Include="../../src/BveDevBridge/Profiling/Table.cs" Link="Table.cs" />
+    <Compile Include="../../src/BveDevBridge/AutoRun/Line.cs" Link="Line.cs" />
+    <Compile Include="../../src/BveDevBridge/AutoRun/VehicleModel.cs" Link="VehicleModel.cs" />
+    <Compile Include="../../src/BveDevBridge/AutoRun/Planner.cs" Link="Planner.cs" />
+    <Compile Include="../../src/BveDevBridge/AutoRun/Driver.cs" Link="Driver.cs" />
+    <Compile Include="../../src/BveDevBridge/AutoRun/NotchTape.cs" Link="NotchTape.cs" />
+    <Compile Include="../../src/BveDevBridge/AutoRun/RunLog.cs" Link="RunLog.cs" />
+    <Compile Include="../../src/BveDevBridge/AutoRun/RunRecorder.cs" Link="RunRecorder.cs" />
+  </ItemGroup>
+</Project>

@@ -165,6 +165,31 @@ def main(argv=None):
     md.add_argument('before', type=int, nargs='?')
     md.add_argument('after', type=int, nargs='?')
     sub.add_parser('system-counters', help='.NET and GPU counters of Windows (bridge 0.7.0+); call twice')
+    ar = sub.add_parser('auto-run', help='drive by itself and record the ride (bridge 0.8.0+)')
+    ar.add_argument('action', choices=['start', 'status', 'stop', 'report'])
+    ar.add_argument('--mode', choices=['plan', 'record', 'replay'])
+    ar.add_argument('--until-station')
+    ar.add_argument('--until', dest='until_m', type=finite, help='end at this distance [m]')
+    ar.add_argument('--fast-forward', action='store_const', const=True)
+    ar.add_argument('--not-on-time', dest='on_time', action='store_const', const=False, help='as fast as allowed')
+    ar.add_argument('--arrive-early', dest='arrive_early_s', type=finite)
+    ar.add_argument('--max-speed', dest='max_speed_kmh', type=finite)
+    ar.add_argument('--margin', dest='margin_kmh', type=finite)
+    ar.add_argument('--deceleration', dest='deceleration_kmh_s', type=finite)
+    ar.add_argument('--atc', choices=['follow', 'ahead'])
+    ar.add_argument('--atc-speed-panel', type=int)
+    ar.add_argument('--notches', help='with --mode replay: path of a notches.csv')
+    ar.add_argument('--label')
+    ar.add_argument('--section', choices=['summary', 'stations', 'events'])
+    ar.add_argument('--event')
+    ar.add_argument('--from', type=int)
+    ar.add_argument('--count', type=int)
+    mt = sub.add_parser('model-trial', help='show edited .x files without a reload (bridge 0.8.0+)')
+    mt.add_argument('action', choices=['load', 'load-changed', 'show', 'hide', 'remove', 'list'])
+    mt.add_argument('--structure')
+    mt.add_argument('--path', help='the .x file that the scenario read, instead of --structure')
+    mt.add_argument('--file', help='with load: show this other .x file')
+    mt.add_argument('--original', action='store_true', help='with show: draw the originals for a moment')
     df = sub.add_parser('diff')
     df.add_argument('before')
     df.add_argument('after')
@@ -263,6 +288,25 @@ def main(argv=None):
             fields = {} if args.before is None else {'from': args.before, 'to': args.after}
         elif command == 'system-counters':
             command = 'system_counters'
+        elif command == 'auto-run':
+            command = 'auto_run_' + args.action
+            names = {'start': ('mode', 'until_station', 'until_m', 'fast_forward', 'on_time', 'arrive_early_s', 'max_speed_kmh', 'margin_kmh',
+                               'deceleration_kmh_s', 'atc', 'atc_speed_panel', 'notches', 'label'),
+                     'report': ('section', 'event', 'from', 'count')}.get(args.action, ())
+            fields = {k: getattr(args, k) for k in names if getattr(args, k) is not None}
+            if fields.get('until_station', '').isdigit():
+                fields['until_station'] = int(fields['until_station'])
+            if 'notches' in fields:
+                fields['notches'] = os.path.abspath(fields['notches'])
+        elif command == 'model-trial':
+            command, fields = 'model_trial', dict(action=args.action.replace('-', '_'))
+            if args.action == 'show':
+                fields['visible'] = not args.original
+            if args.structure:
+                fields['structure'] = args.structure
+            for key in ('path', 'file'):
+                if getattr(args, key):
+                    fields[key] = os.path.abspath(getattr(args, key))
         elif command == 'diff':
             fields = dict(before=os.path.abspath(args.before), after=os.path.abspath(args.after), threshold=args.threshold)
         elif command == 'open':

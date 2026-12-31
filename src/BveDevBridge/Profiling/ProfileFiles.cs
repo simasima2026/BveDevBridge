@@ -85,9 +85,11 @@ namespace BveDevBridge.Profiling
             return sb.ToString().Trim('_');
         }
 
-        public static void WriteInBackground(string folder, IDictionary<string, Func<string>> files)
+        public static void WriteInBackground(string folder, IDictionary<string, Func<string>> files) => ThreadPool.QueueUserWorkItem(_ => Write(folder, files));
+
+        public static void Write(string folder, IDictionary<string, Func<string>> files)
         {
-            ThreadPool.QueueUserWorkItem(_ =>
+            lock (WriteGate) // two writers of one file would use the same .tmp
             {
                 try
                 {
@@ -97,6 +99,7 @@ namespace BveDevBridge.Profiling
                         string path = Path.Combine(folder, f.Key);
                         bool csv = f.Key.EndsWith(".csv", StringComparison.Ordinal);
                         File.WriteAllText(path + ".tmp", f.Value(), new UTF8Encoding(csv)); // BOM only for CSV: Excel needs it to read Japanese keys
+                        if (File.Exists(path)) File.Delete(path);
                         File.Move(path + ".tmp", path);
                     }
                 }
@@ -104,8 +107,10 @@ namespace BveDevBridge.Profiling
                 {
                     LastError = ex.GetType().Name + ": " + ex.Message;
                 }
-            });
+            }
         }
+
+        private static readonly object WriteGate = new object();
 
         public static string Json(object value)
             => new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 32 }.Serialize(value);

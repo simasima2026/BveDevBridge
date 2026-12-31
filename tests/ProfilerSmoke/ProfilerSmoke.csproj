@@ -5,6 +5,10 @@
     <RollForward>LatestMajor</RollForward>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Lib.Harmony" Version="2.3.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/BveDevBridge/Trial/DrawSwap.cs" Link="DrawSwap.cs" />
     <!-- The parts of the profiler that need neither BVE nor Direct3D. -->
     <Compile Include="../../src/BveDevBridge/BridgeException.cs" Link="BridgeException.cs" />
     <Compile Include="../../src/BveDevBridge/Profiling/D3D9Stubs.cs" Link="D3D9Stubs.cs" />

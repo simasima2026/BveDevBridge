@@ -17,6 +17,7 @@ namespace BveDevBridge.Profiling
         {
             public string Path;
             public double LoadMs;
+            public DateTime LoadedUtc;    // when reading began: a file saved after that is newer than the model
         }
 
         private static readonly ConditionalWeakTable<object, Info> Table = new ConditionalWeakTable<object, Info>();
@@ -62,7 +63,7 @@ namespace BveDevBridge.Profiling
             try
             {
                 Table.Remove(__result);
-                Table.Add(__result, new Info { Path = __0, LoadMs = ms });
+                Table.Add(__result, new Info { Path = __0, LoadMs = ms, LoadedUtc = DateTime.UtcNow.AddMilliseconds(-ms) });
             }
             catch (ArgumentException) { }
         }

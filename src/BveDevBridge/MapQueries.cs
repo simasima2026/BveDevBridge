@@ -194,7 +194,7 @@ namespace BveDevBridge
 
         internal static readonly IEqualityComparer<object> ReferenceComparer = ReferenceEqualityComparer.Instance;
 
-        private sealed class ReferenceEqualityComparer : IEqualityComparer<object>
+        internal sealed class ReferenceEqualityComparer : IEqualityComparer<object>
         {
             public static readonly ReferenceEqualityComparer Instance = new ReferenceEqualityComparer();
             public new bool Equals(object a, object b) => ReferenceEquals(a, b);

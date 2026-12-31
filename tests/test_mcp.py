@@ -93,6 +93,8 @@ class MockBridge:
             return self.profiler(cmd, req)
         if cmd in ('time', 'light', 'draw_range', 'signals'):
             return dict(ok=True, echo=req)
+        if cmd.startswith('auto_run_') or cmd == 'model_trial':
+            return dict(ok=False, code='UNSUPPORTED_COMMAND', version='0.7.0') if self.old_dll else dict(ok=True, echo=req)
         if cmd == 'camera':
             return dict(ok=True, frame_at_move=self.frame)
         if cmd == 'open_scenario':
@@ -185,7 +187,7 @@ class McpTests(unittest.TestCase):
                   'bve_diff', 'bve_view_save', 'bve_view_load', 'bve_view_list', 'bve_view_delete', 'bve_time', 'bve_light',
                   'bve_draw_range', 'bve_signals', 'bve_perf', 'bve_perf_survey',
                   'bve_render_profile', 'bve_profile_start', 'bve_profile_stop', 'bve_profile_report',
-                  'bve_resource_stats', 'bve_memory_snapshot', 'bve_memory_diff']:
+                  'bve_resource_stats', 'bve_memory_snapshot', 'bve_memory_diff', 'bve_auto_run', 'bve_model_trial']:
             self.assertIn(n, names)
         self.assertEqual(out[3]['error']['code'], -32602)
         self.assertEqual(out[4]['error']['code'], -32601)
@@ -394,6 +396,32 @@ class McpTests(unittest.TestCase):
             r = out[i]['result']
             self.assertTrue(r['isError'])
             self.assertIn('0.7.0', r['structuredContent']['hint'])
+
+    def test_auto_run_and_model_trial(self):
+        out = session(self.bridge.port, [
+            ('bve_auto_run', {'action': 'start', 'until_station': '高崎', 'max_speed_kmh': 240, 'fast_forward': True, 'section': 'events', 'owner': 'me'}),
+            ('bve_auto_run', {}),
+            ('bve_auto_run', {'action': 'report', 'section': 'events', 'from': 10, 'mode': 'plan'}),
+            ('bve_auto_run', {'action': 'start', 'fast_forward': 'yes'}),
+            ('bve_auto_run', {'action': 'drive'}),
+            ('bve_model_trial', {'action': 'load', 'structure': 'wall', 'file': r'C:\\a\\b.x'}),
+            ('bve_model_trial', {'action': 'show'}),
+            ('bve_model_trial', {'action': 'show', 'visible': False}),
+        ])
+        sent = [{k: v for k, v in q.items() if k not in ('id', 'protocol', 'expires_ms', 'generation')} for q in self.bridge.requests]
+        self.assertEqual([q['command'] for q in sent], ['auto_run_start', 'auto_run_status', 'auto_run_report', 'model_trial', 'model_trial'])
+        self.assertEqual((sent[0]['until_station'], sent[0]['max_speed_kmh'], sent[0]['fast_forward'], sent[0]['owner']), ('高崎', 240, True, 'me'))
+        self.assertNotIn('section', sent[0])
+        self.assertEqual(sent[2]['from'], 10)
+        self.assertNotIn('mode', sent[2])
+        self.assertEqual((sent[3]['action'], sent[3]['structure']), ('load', 'wall'))
+        self.assertIs(sent[4]['visible'], False)
+        for i in (13, 14, 16):
+            self.assertEqual(out[i]['result']['structuredContent']['code'], 'BAD_ARGUMENT')
+        self.bridge.old_dll = True
+        out = session(self.bridge.port, [('bve_auto_run', {'action': 'start'}), ('bve_model_trial', {})])
+        for i in (10, 11):
+            self.assertIn('0.8.0', out[i]['result']['structuredContent']['hint'])
 
     def test_reload_compare_returns_diff(self):
         out = session(self.bridge.port, [('bve_reload', {'compare': True, 'structures': False, 'wait_s': 20})])

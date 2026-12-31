@@ -43,3 +43,12 @@ jobs:
           dotnet run --project tests/ProfilerSmoke -c Release --no-build -- stubs stubs
           gcc -O1 -Wall -Werror -o stubs64 tests/ProfilerSmoke/stubs.c && ./stubs64 stubs
           gcc -m32 -O1 -Wall -Werror -o stubs32 tests/ProfilerSmoke/stubs.c && ./stubs32 stubs
+
+  auto-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project tests/AutoRunSmoke -c Release

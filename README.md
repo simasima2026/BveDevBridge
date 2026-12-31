@@ -144,6 +144,8 @@ Remove-Item Env:BVE_DEV_BRIDGE_IMAGE_DIR -ErrorAction SilentlyContinue
 | `bve_profile_start` / `bve_profile_stop` / `bve_profile_report` | 走行中など長めの測定の開始・終了と、結果の並べ替え（DLL 0.7.0 以降） |
 | `bve_resource_stats` | 読み込み済みのモデル・メッシュ・テクスチャ・25 m ブロックの台帳と順位（DLL 0.7.0 以降） |
 | `bve_memory_snapshot` / `bve_memory_diff` | プロセス・.NET・Direct3D のメモリの記録と差分（DLL 0.7.0 以降） |
+| `bve_auto_run` | 自動で走らせ、停止位置・時刻・信号での停止・FPS・エラーを距離程つきで記録。記録だけ、ノッチの再生もできる（DLL 0.8.0 以降、試作。[説明](docs/auto-run.md)） |
+| `bve_model_trial` | 直した .x を、シナリオを読み直さずに画面で確かめる（DLL 0.8.0 以降、試作。[説明](docs/model-trial.md)） |
 
 主なエラーコード（非網羅）: `PROCESS_UNKNOWN`, `DISABLED`, `TIMEOUT`, `CONNECTION`, `NO_SCENARIO`, `LOCKED`, `OUT_OF_RANGE`, `NOT_FOUND`, `AMBIGUOUS`, `BAD_REQUEST`, `BUSY`, `CAPTURE_FAILED`, `LOAD_ERRORS_PENDING`, `RESPONSE_TOO_LARGE`, `INTERNAL`。
 `TIMEOUT` は実行されたか不明。再試行の前に `bve_status`。
@@ -173,7 +175,7 @@ Release には DLL 単体ではなく `BveDevBridge.dll` と `LICENSE` のみを
 
 テスト（模擬 BVE を相手にした MCP・CLI のテスト）: `python -m unittest discover -s tests`
 
-BVE を使わない DLL 側のテスト: `dotnet run --project tests/ProfilerSmoke`
+BVE を使わない DLL 側のテスト: `dotnet run --project tests/ProfilerSmoke`、自動走行を模擬の列車で試すテスト: `dotnet run --project tests/AutoRunSmoke`
 
 ## 実際の使用例
 

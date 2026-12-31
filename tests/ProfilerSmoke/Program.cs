@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using BveDevBridge;
 using BveDevBridge.Profiling;
@@ -28,6 +29,45 @@ internal static class Program
         if (!condition) throw new Exception("FAILED: " + message);
     }
 
+    private class FakeModel
+    {
+        public int Drawn;
+        [MethodImpl(MethodImplOptions.NoInlining)] public void Draw(object provider, bool translucent) => Drawn++;
+    }
+
+    private static object drawnLast;
+    private static void SeeDraw(object __instance) => drawnLast = __instance;
+
+    private static void DrawingIsRedirected()
+    {
+        System.Reflection.MethodInfo draw = typeof(FakeModel).GetMethod("Draw");
+        FakeModel a = new FakeModel(), b = new FakeModel(), hidden = new FakeModel(), other = new FakeModel(), trial = new FakeModel();
+        void DrawAll() { foreach (FakeModel m in new[] { a, b, hidden, other }) { m.Drawn = 0; } trial.Drawn = 0; foreach (FakeModel m in new[] { a, b, hidden, other }) { m.Draw(null, false); m.Draw(null, true); } }
+        bool Counts(int na, int nb, int nh, int no, int nt) => a.Drawn == na && b.Drawn == nb && hidden.Drawn == nh && other.Drawn == no && trial.Drawn == nt;
+
+        var profiler = new HarmonyLib.Harmony("test.later");
+        profiler.Patch(draw, new HarmonyLib.HarmonyMethod(typeof(Program), nameof(SeeDraw)) { priority = HarmonyLib.Priority.Last });
+        var pairs = new Dictionary<object, object> { { a, trial }, { b, trial }, { hidden, null } };
+        BveDevBridge.Trial.DrawSwap.Set(draw, pairs);
+        DrawAll();
+        Check(Counts(0, 0, 0, 2, 4), "two models show the trial, one is hidden, one is untouched");
+        b.Draw(null, false);
+        Check(ReferenceEquals(drawnLast, trial), "a hook with low priority sees what is really drawn");
+        BveDevBridge.Trial.DrawSwap.Visible = false;
+        DrawAll();
+        Check(Counts(2, 2, 2, 2, 0), "originals while the trial is switched off");
+        BveDevBridge.Trial.DrawSwap.Visible = true;
+        pairs.Remove(a);
+        BveDevBridge.Trial.DrawSwap.Set(draw, pairs);
+        DrawAll();
+        Check(Counts(2, 0, 0, 2, 2) && BveDevBridge.Trial.DrawSwap.Installed, "one trial taken away");
+        BveDevBridge.Trial.DrawSwap.Set(draw, new Dictionary<object, object>());
+        DrawAll();
+        Check(Counts(2, 2, 2, 2, 0) && !BveDevBridge.Trial.DrawSwap.Installed, "nothing left to redirect");
+        Check(HarmonyLib.Harmony.GetPatchInfo(draw).Prefixes.Count == 1, "only the other hook is left");
+        profiler.UnpatchAll("test.later");
+    }
+
     private static int Main(string[] args)
     {
         if (args.Length == 2 && args[0] == "stubs") return WriteStubs(args[1]);
@@ -38,6 +78,7 @@ internal static class Program
         IdentityIndexAllocatesNothing();
         FastReaders();
         TablesAndCsv();
+        DrawingIsRedirected();
         FilesAppearComplete();
         WalkFindsWhatHolds(int.MaxValue);
         WalkFindsWhatHolds(0);
