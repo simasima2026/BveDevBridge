@@ -156,7 +156,7 @@ namespace BveDevBridge.AutoRun
             line.GradientFrom = Math.Min(0, stops.Count == 0 ? 0 : stops.Min(s => s.Location) - 1000);
             line.Gradient = new float[Math.Max(1, (int)((end - line.GradientFrom) / line.GradientStep) + 1)];
             InterpolatableMapObjectList gradients = map.MyTrack.Gradients;
-            for (int i = 0; i < line.Gradient.Length; i++) line.Gradient[i] = (float)gradients.GetValueAt(line.GradientFrom + i * line.GradientStep);
+            for (int i = 0; i < line.Gradient.Length; i++) line.Gradient[i] = (float)(1000 * gradients.GetValueAt(line.GradientFrom + i * line.GradientStep)); // BVE keeps 12 permille as 0.012
             return line;
         }
 
@@ -392,6 +392,14 @@ namespace BveDevBridge.AutoRun
         }
 
         public List<Dictionary<string, object>> StationRows() => log.Stations.Where(r => r.Arrived.HasValue || r.Departed.HasValue || r.Passed.HasValue).Select(RunLog.StationTable.Row).ToList();
+
+        /// <summary>The samples of a stretch, thinned out evenly when there are more than <paramref name="count"/>.</summary>
+        public List<Dictionary<string, object>> SampleRows(double from, double to, int count)
+        {
+            List<RunSample> found = log.Samples.Where(s => s.Location >= from && s.Location <= to).ToList();
+            int step = Math.Max(1, (found.Count + count - 1) / count);
+            return found.Where((_, i) => i % step == 0 || i == found.Count - 1).Select(RunLog.SampleTable.Row).ToList();
+        }
 
         public List<Dictionary<string, object>> EventRows(int from, int count, string kind)
             => log.Events.Where(e => kind == null || e.Kind == kind).Skip(from).Take(count).Select(RunLog.EventTable.Row).ToList();

@@ -68,7 +68,7 @@ namespace BveDevBridge
                 result["next_curve"] = CurveInfo(n);
             }
 
-            result["gradient_permille"] = my.Gradients.GetValueAt(at);
+            result["gradient_permille"] = Math.Round(1000 * my.Gradients.GetValueAt(at), 3); // BVE keeps 12 permille as 0.012
             result["direction_deg"] = my.GetDirectionAt((int)Math.Floor(at)) * RadToDeg;
             Vector3 p = my.GetPosition(at, current);
             result["position_from_train_m"] = new Dictionary<string, object> { { "x", p.X }, { "y", p.Y }, { "z", p.Z } };

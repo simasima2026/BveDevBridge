@@ -417,9 +417,11 @@ TOOLS = [
                                                                'Found by itself for ATCFS; otherwise needed for cab signals'},
          'notches': {'type': 'string', 'description': 'start with mode=replay: path of a notches.csv; left out = the run before'},
          'label': {'type': 'string', 'description': 'start: becomes part of the folder name'},
-         'section': {'type': 'string', 'enum': ['summary', 'stations', 'events'], 'default': 'summary', 'description': 'report'},
+         'section': {'type': 'string', 'enum': ['summary', 'stations', 'events', 'samples'], 'default': 'summary',
+                     'description': 'report: samples = speed, notches, signal and frame rate by distance'},
          'event': {'type': 'string', 'description': 'report, section=events: only this kind, e.g. stopped_by_signal, exception, long_frame, overrun'},
          'from': {'type': 'integer', 'description': 'report, section=events: skip this many'}, 'count': {'type': 'integer', 'default': 40},
+         'from_m': {'type': 'number', 'description': 'report, section=samples: the stretch to show'}, 'to_m': {'type': 'number'},
      }),
      'description': 'Drive the train by itself from where it stands and record the ride by distance: arrival and departure '
                     'against the timetable, stop position error, stops at signals, ATC and emergency braking, frame rate, long '
@@ -1133,7 +1135,7 @@ def needs(version, result):
 
 AUTO_RUN_START = {'mode': str, 'until_station': (str, int), 'until_m': float, 'fast_forward': bool, 'on_time': bool, 'arrive_early_s': float,
                   'max_speed_kmh': float, 'margin_kmh': float, 'deceleration_kmh_s': float, 'atc': str, 'atc_speed_panel': int, 'notches': str, 'label': str}
-AUTO_RUN_REPORT = {'section': str, 'event': str, 'from': int, 'count': int}
+AUTO_RUN_REPORT = {'section': str, 'event': str, 'from': int, 'count': int, 'from_m': float, 'to_m': float}
 
 
 def picked(args, kinds):

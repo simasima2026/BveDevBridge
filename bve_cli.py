@@ -180,9 +180,11 @@ def main(argv=None):
     ar.add_argument('--atc-speed-panel', type=int)
     ar.add_argument('--notches', help='with --mode replay: path of a notches.csv')
     ar.add_argument('--label')
-    ar.add_argument('--section', choices=['summary', 'stations', 'events'])
+    ar.add_argument('--section', choices=['summary', 'stations', 'events', 'samples'])
     ar.add_argument('--event')
     ar.add_argument('--from', type=int)
+    ar.add_argument('--from-m', type=finite, help='with --section samples')
+    ar.add_argument('--to-m', type=finite)
     ar.add_argument('--count', type=int)
     mt = sub.add_parser('model-trial', help='show edited .x files without a reload (bridge 0.8.0+)')
     mt.add_argument('action', choices=['load', 'load-changed', 'show', 'hide', 'remove', 'list'])
@@ -292,7 +294,7 @@ def main(argv=None):
             command = 'auto_run_' + args.action
             names = {'start': ('mode', 'until_station', 'until_m', 'fast_forward', 'on_time', 'arrive_early_s', 'max_speed_kmh', 'margin_kmh',
                                'deceleration_kmh_s', 'atc', 'atc_speed_panel', 'notches', 'label'),
-                     'report': ('section', 'event', 'from', 'count')}.get(args.action, ())
+                     'report': ('section', 'event', 'from', 'count', 'from_m', 'to_m')}.get(args.action, ())
             fields = {k: getattr(args, k) for k in names if getattr(args, k) is not None}
             if fields.get('until_station', '').isdigit():
                 fields['until_station'] = int(fields['until_station'])

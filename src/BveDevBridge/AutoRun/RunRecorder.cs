@@ -19,7 +19,7 @@ namespace BveDevBridge.AutoRun
         private double lastLocation, sampleAt, sampleClock, worst, frameSeconds;
         private Stop next, brakeStop;
 
-        /// <param name="sampleEvery">Metres between two samples.</param>
+        /// <param name="sampleEvery">Metres between two samples; the last 300 m before a stop are recorded every 5 m.</param>
         public RunRecorder(Line line, Func<int, int> signalOf, RunLog log, NotchTape tape, double sampleEvery = 100, double hitchMs = 500)
         {
             this.line = line; this.signalOf = signalOf; this.log = log; this.tape = tape; this.sampleEvery = sampleEvery; this.hitchMs = hitchMs;
@@ -91,7 +91,7 @@ namespace BveDevBridge.AutoRun
 
             int section = Line.LastAtOrBefore(line.Sections, x.Location);
             int signal = section < 0 ? -1 : signalOf(section);
-            if (section != lastSection || signal != lastSignal || Math.Abs(x.Location - sampleAt) >= sampleEvery || x.Time - sampleTime >= 30000)
+            if (section != lastSection || signal != lastSignal || Math.Abs(x.Location - sampleAt) >= (next != null && next.Location - x.Location < 300 ? Math.Min(5, sampleEvery) : sampleEvery) || x.Time - sampleTime >= 30000)
                 Sample(x, clock, planned);
             lastSection = section; lastSignal = signal;
             if (tape != null && next != null) tape.Add(next.Index, x.Location, x.Power, x.Brake);

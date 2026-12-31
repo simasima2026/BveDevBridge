@@ -45,7 +45,8 @@ namespace BveDevBridge.AutoRun
 
         private int power, brake, notchTime, standingSince, confirmAt, planAt, overSince = -1, tapeAt = -1, servedStation = -1;
         private bool started, planned, braking, holding, powering, doorsSeen;
-        private double cap = double.PositiveInfinity;
+        private double cap = double.PositiveInfinity, runaway = double.PositiveInfinity;
+        private bool early;
         private int lastHandles = -1, handleTime;
         private readonly Queue<KeyValuePair<int, double>> history = new Queue<KeyValuePair<int, double>>();
 
@@ -206,7 +207,10 @@ namespace BveDevBridge.AutoRun
             if (leaveToAtc) { if (overSince < 0) overSince = x.Time; }
             else overSince = -1;
             bool downhill = train.Coast(v) + line.Slope(x.Location) < 0; // here the train would run away from the timetable by itself
-            double keep = downhill ? Math.Min(goal, cap + 1) : goal;
+            // Coming down from a higher speed the plan may be to let the train roll: hold what it had then, and brake it to the
+            // cruising speed only when rolling on would still be too early.
+            runaway = downhill && v > cap + 1 ? Math.Min(runaway, v) : double.PositiveInfinity;
+            double keep = downhill ? Math.Min(goal, (early || double.IsInfinity(runaway) ? cap : Math.Max(cap, runaway - 1)) + 1) : goal;
             holding = v > (holding ? keep - 0.8 : keep + 0.35) && (!leaveToAtc || !atcBrakes && x.Time - overSince > 2500);
             if (holding)
             {
@@ -318,6 +322,7 @@ namespace BveDevBridge.AutoRun
             double available = Target.Arrival >= 0 ? (Target.Arrival - options.ArriveEarly - x.Time) / 1000.0 : double.NaN;
             Plan = Planner.Build(line, train, options, SectionSpeed, x.Location, Math.Abs(x.Speed), Target.Location, available);
             cap = options.Punctual && Target.Arrival >= 0 ? Plan.Cap + 0.15 : double.PositiveInfinity;
+            early = Plan.Duration < available - 10;
             if (first) onPlan?.Invoke(Target, Plan, available);
         }
 

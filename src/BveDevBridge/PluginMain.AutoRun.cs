@@ -18,6 +18,9 @@ public sealed partial class PluginMain
 	/// <summary>Commands that would pull the train away from under a run end it first, so that its record stays true.</summary>
 	private static readonly HashSet<string> EndsAutoRun = new HashSet<string> { "goto", "speed", "reload", "open_scenario", "time" };
 
+	/// <summary>Fields of every request that say nothing about the run.</summary>
+	private static readonly HashSet<string> Envelope = new HashSet<string> { "owner", "protocol", "id", "command", "deadline_ms", "token" };
+
 	private void AutoRunTick()
 	{
 		AutoRunner run = autoRun;
@@ -93,8 +96,11 @@ public sealed partial class PluginMain
 		case "events":
 			response["events"] = run.EventRows((int)Within(arguments, "from", 0, 0, RunLog.MaxEvents), (int)Within(arguments, "count", 40, 1, 100), Get(arguments, "event") as string);
 			break;
+		case "samples":
+			response["samples"] = run.SampleRows(Within(arguments, "from_m", 0, -1e7, 1e7), Within(arguments, "to_m", 1e7, -1e7, 1e7), (int)Within(arguments, "count", 40, 1, 100));
+			break;
 		default:
-			throw new BridgeException("BAD_REQUEST", "section must be summary, stations or events");
+			throw new BridgeException("BAD_REQUEST", "section must be summary, stations, events or samples");
 		}
 	}
 
@@ -142,7 +148,7 @@ public sealed partial class PluginMain
 		string vehicle = null;
 		try { vehicle = BveHacker.MainForm.CurrentScenarioInfo?.VehicleFiles?.SelectedFile?.Path; }
 		catch (Exception) { } // only means that nothing is remembered about this vehicle
-		var settings = arguments.Where(a => a.Key != "owner").ToDictionary(a => a.Key, a => a.Value);
+		var settings = arguments.Where(a => !Envelope.Contains(a.Key)).ToDictionary(a => a.Key, a => a.Value);
 		autoRun = new AutoRunner(BveHacker.BveTypes, scenario, BveHacker.InputManager, mode, options, fast, panel, replay,
 			_ => (x, driver) => untilLocation.HasValue && x.Location >= untilLocation || untilStation.HasValue && driver.Phase == RunPhase.Waiting && driver.Target.Index == untilStation,
 			vehicle, Get(arguments, "label") as string, settings);
