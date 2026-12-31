@@ -104,7 +104,7 @@ namespace BveDevBridge.AutoRun
             {
                 if (v < 10) return; // so little resistance that brakes still letting go would be taken for it
                 double measured = -own * coastFactor / Coast(v);
-                if (measured > 0.1 && measured < 5) coastFactor += 0.05 * (measured - coastFactor);
+                if (measured > 0.3 && measured < 3) coastFactor += 0.05 * (measured - coastFactor);
             }
             else if (brakeNotch > 0)
             {
@@ -175,7 +175,7 @@ namespace BveDevBridge.AutoRun
             foreach (KeyValuePair<string[], double> kv in values)
             {
                 int i = int.Parse(kv.Key[1], CultureInfo.InvariantCulture);
-                if (kv.Key[0] == "coast") coastFactor = kv.Value;
+                if (kv.Key[0] == "coast") coastFactor = Math.Max(0.5, Math.Min(2, kv.Value)); // the first builds saved nonsense here
                 else if (kv.Key[0] == "brake") { brake[i] = kv.Value; brakeSeen[i] = true; }
                 else { accel[i] = kv.Value; accelSeen[i] = true; }
             }
