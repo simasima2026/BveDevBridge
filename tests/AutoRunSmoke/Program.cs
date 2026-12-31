@@ -38,7 +38,7 @@ internal static class Program
         bool print = args.Contains("print");
         if (print) trace = new Queue<string>();
         if (args.Length == 2) watch = double.Parse(args[1]);
-        foreach (var test in new Action<bool>[] { HighSpeed, TrainAhead, Conventional, Replay, OtherSteps, WeakBrakes, AirBrakeAtTheEnd, StopsOfManyTrains, StartBetweenStations, Overrun, SignalNeverClears, Until, VehicleFile, TapeFile, LineLookups })
+        foreach (var test in new Action<bool>[] { HighSpeed, TrainAhead, Conventional, Replay, OtherSteps, WeakBrakes, AirBrakeAtTheEnd, StopsOfManyTrains, SlowApproach, StartBetweenStations, Overrun, SignalNeverClears, Until, VehicleFile, TapeFile, LineLookups })
         {
             var clock = Stopwatch.StartNew();
             test(print);
@@ -295,6 +295,24 @@ internal static class Program
         }
     }
 
+    private static double StopFrom(double from, double far, double full, double fill, double part, bool told, out string end, double grade = 0)
+    {
+        double below = fill > 0 ? 10 / 3.6 : 0;
+        var line = new Line
+        {
+            TrainLength = 200, Sections = new double[] { 0, 6100 }, LimitAt = new double[0], Limit = new double[0],
+            Stops = new[] { new Stop { Name = "X", Location = 6000, Min = 5980, Max = 6020, Arrival = -1, Departure = -1, Terminal = true, HasDoors = false } },
+            Gradient = Enumerable.Repeat((float)grade, 400).ToArray(),
+        };
+        var train = new SimulatedTrain(line) { FullBrake = full, AirBelow = below, AirFillSeconds = Math.Max(0.1, fill), AirPart = part, Location = 6000 - far, Speed = from / 3.6, Time = At(10, 0), Atc = false };
+        var model = new VehicleModel(10, 8, 1);
+        if (told) model.ReadAir(below, Math.Max(0.5, fill), 0.3);
+        var driver = new Driver(line, model, new RunOptions { MaxSpeed = from / 3.6 }, new SignalSpeeds(), train.Signal);
+        for (int n = 0; n < 30000 && driver.Phase != RunPhase.Finished; n++) train.Step(16, driver.Step(train.State));
+        end = driver.End;
+        return train.Location - 6000;
+    }
+
     /// <summary>One stop each of trains with weak and strong, quick and slow brakes, on the level and on a grade.</summary>
     private static void StopsOfManyTrains(bool print)
     {
@@ -307,23 +325,26 @@ internal static class Program
                             {
                                 if (full + grade * 0.0098 < 0.51) continue; // cannot keep to the planned braking
                                 if (!told && (fill > 5 || grade < 0)) continue;
-                                double below = fill > 0 ? 10 / 3.6 : 0;
-                                var line = new Line
-                                {
-                                    TrainLength = 200, Sections = new double[] { 0, 6100 }, LimitAt = new double[0], Limit = new double[0],
-                                    Stops = new[] { new Stop { Name = "X", Location = 6000, Min = 5980, Max = 6020, Arrival = -1, Departure = -1, Terminal = true, HasDoors = false } },
-                                    Gradient = Enumerable.Repeat((float)grade, 400).ToArray(),
-                                };
-                                var train = new SimulatedTrain(line) { FullBrake = full, AirBelow = below, AirFillSeconds = Math.Max(0.1, fill), AirPart = part, Location = 3000, Speed = from / 3.6, Time = At(10, 0), Atc = false };
-                                var model = new VehicleModel(10, 8, 1);
-                                if (told) model.ReadAir(below, Math.Max(0.5, fill), 0.3);
-                                var driver = new Driver(line, model, new RunOptions { MaxSpeed = from / 3.6 }, new SignalSpeeds(), train.Signal);
-                                for (int n = 0; n < 30000 && driver.Phase != RunPhase.Finished; n++) train.Step(16, driver.Step(train.State));
-                                double error = train.Location - 6000;
+                                double error = StopFrom(from, 3000, full, fill, part, told, out string end, grade);
                                 string what = $"told {told} full {full} fill {fill} air part {part} from {from} grade {grade}: {error:0.00} m";
                                 if (print) Console.WriteLine(what);
-                                Check(driver.End == "terminal" && Math.Abs(error) <= 0.35, what + " " + driver.End);
+                                Check(end == "terminal" && Math.Abs(error) <= 0.35, what + " " + end);
                             }
+    }
+
+    /// <summary>Arriving so slowly that the stop is made with the air brake alone, or nearly so.</summary>
+    private static void SlowApproach(bool print)
+    {
+        foreach (double full in new[] { 0.7, 0.9, 1.1 })
+            foreach (double fill in new[] { 3.5, 5 })
+                foreach (double part in new[] { 0, 0.5 })
+                    foreach (double from in new[] { 7, 10, 12, 14, 16, 18, 22, 30.0 })
+                    {
+                        double error = StopFrom(from, 180, full, fill, part, true, out string end);
+                        string what = $"slow: full {full} fill {fill} air part {part} from {from}: {error:0.00} m";
+                        if (print) Console.WriteLine(what);
+                        Check(end == "terminal" && Math.Abs(error) <= 0.35, what + " " + end);
+                    }
     }
 
     private static void StartBetweenStations(bool print)

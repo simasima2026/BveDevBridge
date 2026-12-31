@@ -102,6 +102,7 @@ namespace BveDevBridge.AutoRun
             double own = a + slope; // what the train would do on level track
             if (power == 0 && brakeNotch == 0)
             {
+                if (v < 10) return; // so little resistance that brakes still letting go would be taken for it
                 double measured = -own * coastFactor / Coast(v);
                 if (measured > 0.1 && measured < 5) coastFactor += 0.05 * (measured - coastFactor);
             }

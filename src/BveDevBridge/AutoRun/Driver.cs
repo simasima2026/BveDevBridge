@@ -49,7 +49,7 @@ namespace BveDevBridge.AutoRun
         private double cap = double.PositiveInfinity, runaway = double.PositiveInfinity;
         private bool early;
         private int lastHandles = -1, handleTime;
-        private double changeCost;
+        private double changeCost, fillCost;
         private int slowAt = -1;
         private double slowing, lastSpeed;          // how hard the train is really slowing down [m/s2]
         private readonly Queue<KeyValuePair<int, double>> history = new Queue<KeyValuePair<int, double>>();
@@ -184,6 +184,7 @@ namespace BveDevBridge.AutoRun
                 return Hold(false, "stop signal");
             }
             Replan(x);
+            fillCost = FillCost(x, v);
 
             // Everything that needs braking: the station, stop signals, lower limits, and lower signals when no plugin brakes for them.
             double hard = Math.Min(options.Below(line.LimitHere(x.Location)), options.MaxSpeed);
@@ -325,11 +326,19 @@ namespace BveDevBridge.AutoRun
             return StopIn(v, 0, a, 0, 0, 200) - v * v / 2 / a;
         }
 
+        /// <summary>The same when the train is so slow already that only the air brake is left, and nothing brakes yet.</summary>
+        private double FillCost(in TrainState x, double v)
+        {
+            if (v > train.AirBelow || v < Standing || slowingDown) return 0;
+            double a = options.Deceleration, own = line.Slope(x.Location) + train.Coast(v);
+            return Math.Max(0, StopIn(v, Math.Max(slowing, own), Math.Max(0, a - own), own, x.AirShare * train.Brake(train.BrakeNotches), 200) - v * v / 2 / a);
+        }
+
         private double Need(double v, double distance, double to)
         {
             if (v <= to) return 0;
             double d = distance - (braking ? 0.25 : train.BrakeDelay) * v;
-            if (to == 0 && v > train.AirBelow) d -= changeCost;
+            if (to == 0) d -= v > train.AirBelow ? changeCost : fillCost;
             return (v * v - to * to) / 2 / Math.Max(0.05, d);
         }
 
