@@ -316,7 +316,7 @@ internal static class Program
                                 };
                                 var train = new SimulatedTrain(line) { FullBrake = full, AirBelow = below, AirFillSeconds = Math.Max(0.1, fill), AirPart = part, Location = 3000, Speed = from / 3.6, Time = At(10, 0), Atc = false };
                                 var model = new VehicleModel(10, 8, 1);
-                                if (told) model.ReadAir(below, Math.Max(0.5, fill));
+                                if (told) model.ReadAir(below, Math.Max(0.5, fill), 0.3);
                                 var driver = new Driver(line, model, new RunOptions { MaxSpeed = from / 3.6 }, new SignalSpeeds(), train.Signal);
                                 for (int n = 0; n < 30000 && driver.Phase != RunPhase.Finished; n++) train.Step(16, driver.Step(train.State));
                                 double error = train.Location - 6000;
@@ -392,18 +392,18 @@ internal static class Program
             Check(!new VehicleModel(10, 8, 2).Load(bad), "accepted: " + bad);
 
         // The change to the air brake: what the user set stays, what the vehicle's data say is read again every time.
-        b.ReadAir(12 / 3.6, 4);
+        b.ReadAir(12 / 3.6, 4, 0.4);
         Check(Math.Abs(b.AirBelow - 12 / 3.6) < 1e-9 && b.AirFill == 4 && !b.Save().Contains("air_"), "air brake of the vehicle");
-        b.ReadAir(-1, double.NaN); b.ReadAir(90 / 3.6, 100);
-        Check(Math.Abs(b.AirBelow - 12 / 3.6) < 1e-9 && b.AirFill == 4, "senseless air brake values taken");
+        b.ReadAir(-1, double.NaN, double.NaN); b.ReadAir(90 / 3.6, 100, 50);
+        Check(Math.Abs(b.AirBelow - 12 / 3.6) < 1e-9 && b.AirFill == 4 && b.AirRelease == 0.4, "senseless air brake values taken");
         b.SetAir(0, null);
         var c = new VehicleModel(10, 8, 2);
         Check(c.Load(b.Save()), "file with a setting refused");
-        c.ReadAir(12 / 3.6, 3);
+        c.ReadAir(12 / 3.6, 3, -1);
         Check(c.AirBelow == 0 && c.AirFill == 3, "setting for the air brake lost: " + b.Save());
         var d = new VehicleModel(10, 8, 2);
         Check(d.Load(b.Save(), false), "file refused");
-        d.ReadAir(12 / 3.6, 3);
+        d.ReadAir(12 / 3.6, 3, -1);
         Check(d.AirBelow > 3 && Math.Abs(d.Brake(6) - 0.6) < 0.01, "setting not forgotten, or more than it");
         Check(!new VehicleModel(10, 8, 2).Load("notches,10,8,2\nair_below,-1") && !new VehicleModel(10, 8, 2).Load("notches,10,8,2\nair_fill,x"), "accepted a bad air brake value");
     }

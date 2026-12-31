@@ -54,7 +54,7 @@ namespace BveDevBridge.AutoRun
         {
             StationRecord r = Stations[s.Index];
             r.PlannedSeconds = plan.Duration;
-            r.PlannedTop = plan.Cap;
+            r.PlannedTop = plan.Top;
             r.AvailableSeconds = double.IsNaN(available) ? (double?)null : available;
         }
 

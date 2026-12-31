@@ -16,6 +16,7 @@ internal sealed class SimulatedTrain
     public double AirBelow, AirFillSeconds = 3.4;
     /// <summary>The part of the brake that is air all the time: cars without motors.</summary>
     public double AirPart;
+    public double AirLetsGo = 0.3;
     private double air;
     public bool Atc = true;
     public Func<int, double, int> SignalAt = (section, seconds) => 7;  // section, time -> signal index
@@ -68,7 +69,7 @@ internal sealed class SimulatedTrain
         if (AirBelow > 0 && !Emergency)
         {
             double electric = Speed > AirBelow ? push * (1 - AirPart) : 0; // BVE switches it off all at once
-            air += Math.Max(-dt / AirFillSeconds * 1.6 * FullBrake, Math.Min(dt / AirFillSeconds * FullBrake, push - electric - air));
+            air += Math.Max(-dt * AirLetsGo * Math.Sqrt(Math.Max(0.001, air) * FullBrake), Math.Min(dt / AirFillSeconds * FullBrake, push - electric - air));
             push = electric + air;
         }
         double wanted = pull - push;

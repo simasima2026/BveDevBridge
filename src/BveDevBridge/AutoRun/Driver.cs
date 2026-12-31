@@ -45,7 +45,7 @@ namespace BveDevBridge.AutoRun
         private readonly Action<Stop, RunPlan, double> onPlan;
 
         private int power, brake, notchTime, standingSince, confirmAt, planAt, overSince = -1, tapeAt = -1, servedStation = -1;
-        private bool started, planned, braking, holding, powering, doorsSeen;
+        private bool started, planned, braking, holding, powering, slowingDown, doorsSeen;
         private double cap = double.PositiveInfinity, runaway = double.PositiveInfinity;
         private bool early;
         private int lastHandles = -1, handleTime;
@@ -146,7 +146,7 @@ namespace BveDevBridge.AutoRun
         private void BeginRun(in TrainState x)
         {
             Phase = RunPhase.Running;
-            braking = powering = false;
+            braking = powering = slowingDown = false;
             brake = 0; notchTime = x.Time;
             planned = false;
             tapeAt = -1;
@@ -206,7 +206,10 @@ namespace BveDevBridge.AutoRun
             var command = new Command { Why = braking ? "braking" : powering ? "powering" : "coasting" };
 
             double usual = options.Deceleration;
-            double brakeNow = need >= usual * 0.95 || braking && need > usual * (v > 8 ? 0.65 : 0.3) ? need : 0; // wanted deceleration
+            // Once begun, braking for something ahead goes on more gently instead of letting go. Slowed down by the plugin or
+            // for a limit here is not a beginning: the train would crawl to the next stop.
+            slowingDown = need >= usual * 0.95 || slowingDown && need > usual * (v > 8 ? 0.65 : 0.3);
+            double brakeNow = slowingDown ? need : 0; // wanted deceleration
             // Too fast although nothing ahead asks for it: running downhill, or a limit nobody else enforces.
             bool leaveToAtc = plugin && v > signal;
             if (leaveToAtc) { if (overSince < 0) overSince = x.Time; }
@@ -287,25 +290,28 @@ namespace BveDevBridge.AutoRun
             int best = brake;
             for (int n = 0; n <= train.BrakeNotches; n = n == 0 ? train.FirstBrake : n + 1)
             {
-                double error = Math.Abs(StopIn(v, slowing, n == 0 ? own : train.Brake(n) + own, own + x.AirShare * train.Brake(train.BrakeNotches), left + 5) - left);
+                double error = Math.Abs(StopIn(v, slowing, n == 0 ? 0 : train.Brake(n), own, x.AirShare * train.Brake(train.BrakeNotches), left + 5) - left);
                 if (n == brake) error -= 0.03 + 0.02 * left; // no other notch for a few centimetres
                 if (error < bestError) { bestError = error; best = n; }
             }
             return best;
         }
 
-        /// <summary>Metres to standstill when the notch is set now. <paramref name="kept"/>: what still slows the train down when the electric brake is gone.</summary>
-        private double StopIn(double v, double a, double target, double kept, double enough)
+        /// <summary>Metres to standstill when the notch is set now.</summary>
+        /// <param name="a">How hard the train is slowing down.</param>
+        /// <param name="own">Slowing down without any brake: resistance and gradient.</param>
+        /// <param name="kept">Brake that is left when the electric brake goes: cylinders that already have air.</param>
+        private double StopIn(double v, double a, double target, double own, double kept, double enough)
         {
             const double dt = 0.05;
             bool air = v <= train.AirBelow || train.AirBelow <= 0;
-            double s = 0, t = 0;
+            double s = 0, t = 0, b = Math.Max(0, a - own);
             while (v > 0 && s < enough && t < 60)
             {
-                if (!air && v <= train.AirBelow) { air = true; a = Math.Min(a, kept); }
-                a += Math.Max(-0.3 * dt, Math.Min((air ? train.AirRise : 0.6) * dt, target - a));
+                if (!air && v <= train.AirBelow) { air = true; b = Math.Min(b, kept); }
+                b += Math.Max(-(air ? train.AirFall(b) : 0.6) * dt, Math.Min((air ? train.AirRise : 0.6) * dt, target - b));
                 s += v * dt;
-                v -= a * dt;
+                v -= (b + own) * dt;
                 t += dt;
             }
             return v > 0 ? enough + v : s;
@@ -316,7 +322,7 @@ namespace BveDevBridge.AutoRun
         {
             if (train.AirBelow <= 0) return 0;
             double v = train.AirBelow, a = options.Deceleration;
-            return StopIn(v, 0, a, 0, 200) - v * v / 2 / a;
+            return StopIn(v, 0, a, 0, 0, 200) - v * v / 2 / a;
         }
 
         private double Need(double v, double distance, double to)

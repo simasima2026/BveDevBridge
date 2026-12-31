@@ -25,6 +25,9 @@ namespace BveDevBridge.AutoRun
         public double AirFill { get; private set; } = 5;
         /// <summary>How fast the air brake comes up [m/s2 per s].</summary>
         public double AirRise => Brake(BrakeNotches) / AirFill;
+        /// <summary>How fast the air brake lets go [1/s]: slower and slower as the cylinders empty. Emptying the full brake takes 2 / this.</summary>
+        public double AirRelease { get; private set; } = 0.3;
+        public double AirFall(double brake) => AirRelease * Math.Sqrt(Math.Max(0.002, brake) * Brake(BrakeNotches));
         private string belowFrom = "assumed", fillFrom = "assumed";
 
         private readonly double[] brake;            // [notch] deceleration on level track without running resistance [m/s2]
@@ -47,8 +50,9 @@ namespace BveDevBridge.AutoRun
         }
 
         /// <summary>What BVE's data of the vehicle say. A value that makes no sense is left out.</summary>
-        public void ReadAir(double below, double fill)
+        public void ReadAir(double below, double fill, double release)
         {
+            if (release >= 0.1 && release <= 5) AirRelease = release;
             if (belowFrom != "setting" && below >= 0 && below <= 60 / 3.6) { AirBelow = below; belowFrom = "vehicle"; }
             if (fillFrom != "setting" && fill >= 0.2 && fill <= 15) { AirFill = fill; fillFrom = "vehicle"; }
         }

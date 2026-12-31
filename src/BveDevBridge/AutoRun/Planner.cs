@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace BveDevBridge.AutoRun
 {
@@ -26,6 +27,8 @@ namespace BveDevBridge.AutoRun
         public double[] Speed;   // [m/s]
         public double[] Time;    // [s] since the start of the plan
         public double Duration;
+        /// <summary>The highest speed of the plan. Cap can be far below it: then the train is meant to roll.</summary>
+        public double Top => Speed.Max();
         public bool OnTime;      // false: even the fastest run would be late
 
         public double SpeedAt(double location)

@@ -177,7 +177,7 @@ namespace BveDevBridge.AutoRun
         /// <summary>When the electric brake is switched off, and how long the brake cylinders take from empty to full.</summary>
         private void ReadAirBrake(Vehicle vehicle)
         {
-            double below = -1, fill = -1;
+            double below = -1, fill = -1, release = -1;
             try
             {
                 CarInfo motors = vehicle.Dynamics.MotorCar, trailers = vehicle.Dynamics.TrailerCar;
@@ -189,10 +189,11 @@ namespace BveDevBridge.AutoRun
                 // The valve lets air through in proportion to the root of the difference in pressure.
                 double push = Math.Sqrt(Math.Max(full * 0.2, motorBrake.MrPressure.Value - full / 2));
                 fill = full / (motorBrake.ApplySpeed * push) + 0.5; // and a moment until the valve and the pistons move
+                release = motorBrake.ReleaseSpeed / Math.Sqrt(full);
                 fullPressure = full;
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException)) { } // another kind of brake: the assumed values stay
-            train.ReadAir(below, fill);
+            train.ReadAir(below, fill, release);
         }
 
         private double AirShare()
@@ -428,7 +429,7 @@ namespace BveDevBridge.AutoRun
                 d["doing"] = command.Why;
                 d["next_stop"] = target?.Name;
                 d["next_stop_in_m"] = target == null ? null : (object)Math.Round(target.Location - now.Location, 1);
-                d["planned_top_kmh"] = driver.Plan == null ? null : (object)Math.Round(driver.Plan.Cap * 3.6, 1);
+                d["planned_top_kmh"] = driver.Plan == null ? null : (object)Math.Round(driver.Plan.Top * 3.6, 1);
                 d["fast_forward"] = hurried;
             }
             return d;
