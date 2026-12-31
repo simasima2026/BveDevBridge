@@ -75,6 +75,33 @@ class LifecycleTest(unittest.TestCase):
             self.assertEqual(cm.exception.code, 'PROCESS_UNKNOWN')
             run.assert_not_called()
 
+    def test_close_asks_again_after_an_incomplete_answer(self):
+        row = {'ProcessId': 12, 'Name': 'BveTs.exe', 'ExecutablePath': bve_mcp.BVE_EXE, 'CreationDate': 'test'}
+        answers = [(bve_mcp.RUNNING, [row]), (bve_mcp.RUNNING, [row]), (bve_mcp.UNKNOWN, []), (bve_mcp.STOPPED, []), (bve_mcp.STOPPED, []), (bve_mcp.STOPPED, [])]
+        with mock.patch.object(bve_mcp, 'process_inventory', side_effect=answers), \
+             mock.patch.object(bve_mcp, 'ping_quiet', return_value={'pid': 12}), \
+             mock.patch.dict(os.environ, {'SystemRoot': 'x'}), \
+             mock.patch.object(bve_mcp.time, 'sleep'), \
+             mock.patch.object(bve_mcp.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+            self.assertTrue(bve_mcp.close_bve({})['closed'])
+            self.assertEqual(run.call_count, 1)
+
+    def test_wait_ready_does_not_take_the_old_scenario_for_the_new_one(self):
+        ping = {'pid': 5, 'scenario': True, 'scenario_generation': 3}
+        clock = iter(range(1000))
+        with mock.patch.object(bve_mcp.bve_cli, 'request', side_effect=lambda *a, **k: dict(ping)), \
+             mock.patch.object(bve_mcp, 'call', side_effect=lambda *a, **k: {'ok': True}), \
+             mock.patch.object(bve_mcp.time, 'sleep'), \
+             mock.patch.object(bve_mcp.time, 'monotonic', side_effect=lambda: next(clock)):
+            self.assertFalse(bve_mcp.wait_ready(3, timeout_s=3, pid=5)['ready'])
+            self.assertFalse(bve_mcp.wait_ready(timeout_s=3)['ready'])  # still the scenario from before
+            ping['scenario_generation'] = 4
+            self.assertTrue(bve_mcp.wait_ready(timeout_s=3)['ready'])
+            self.assertTrue(bve_mcp.wait_ready(timeout_s=3)['ready'])
+            self.assertFalse(bve_mcp.wait_ready(4, timeout_s=3, pid=5)['ready'])
+            ping.update(pid=6, scenario_generation=1)  # BVE was restarted by hand
+            self.assertTrue(bve_mcp.wait_ready(timeout_s=3)['ready'])
+
     def test_survey_limit_before_allocation(self):
         for fn in (bve_mcp.survey, lambda args: bve_mcp.positions(args, 50)):
             with self.assertRaises(bve_mcp.ToolError) as cm:

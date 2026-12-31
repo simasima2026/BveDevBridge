@@ -503,10 +503,16 @@ def wait_frames(start_frame, frames=2, limit_s=2.0):
     return False, last
 
 
-def wait_ready(previous_generation=None, need_restore=False, timeout_s=45.0):
+# A load that was requested but not finished when its wait ran out: until BVE closes the old scenario, that one still looks ready.
+EXPECTED_LOAD = {'pid': None, 'after_generation': None}
+
+
+def wait_ready(previous_generation=None, need_restore=False, timeout_s=45.0, pid=None):
     timeout_s = max(1.0, min(timeout_s, WAIT_CAP_S))
     end = time.monotonic() + timeout_s
     last_error = None
+    if previous_generation is not None:
+        EXPECTED_LOAD.update(pid=pid, after_generation=previous_generation)
     while time.monotonic() < end:
         try:
             ping = bve_cli.request('ping', timeout=1.5)
@@ -540,10 +546,14 @@ def wait_ready(previous_generation=None, need_restore=False, timeout_s=45.0):
                     'error': f"BVE is waiting at the load-error dialog: {dialog.get('errors')} errors, "
                              f"{dialog.get('new_errors')} new. Inspect them, then bve_load_dialog(continue|abort).",
                     'load_errors': errors}
-        generation_ok = previous_generation is None or ping.get('scenario_generation', 0) > previous_generation
+        after = EXPECTED_LOAD['after_generation']
+        if after is not None and EXPECTED_LOAD['pid'] not in (None, ping.get('pid')):  # BVE was started anew and counts from the beginning
+            after = EXPECTED_LOAD['after_generation'] = None
+        generation_ok = after is None or ping.get('scenario_generation', 0) > after
         restore = ping.get('last_restore')
         restore_ok = not need_restore or (restore is not None)
         if ping.get('scenario') and generation_ok and restore_ok:
+            EXPECTED_LOAD['after_generation'] = None
             status = call('status')
             status['ready'] = True
             if AUTO_DECISION:
@@ -782,8 +792,12 @@ def close_bve(args):
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
     def still_running():
-        state, rows = process_inventory()
-        if state == UNKNOWN:
+        for attempt in range(4):  # Windows sometimes gives an incomplete answer while a large process is ending
+            state, rows = process_inventory()
+            if state != UNKNOWN:
+                break
+            time.sleep(1.0)
+        else:
             raise ToolError('PROCESS_UNKNOWN', 'Cannot confirm process state')
         if not any(row['ProcessId'] == pid for row in rows):
             return False
@@ -938,7 +952,7 @@ def open_scenario(args):
         started = call('open_scenario', path=path, auto_continue=policy)
         if not started.get('ok'):
             return started
-        result = wait_ready(started.get('previous_generation', 0), need_restore=False, timeout_s=wait_s)
+        result = wait_ready(started.get('previous_generation', 0), need_restore=False, timeout_s=wait_s, pid=started.get('pid'))
         result['open_requested'] = started
         return result
     running = bve_running()
@@ -1533,7 +1547,7 @@ def call_tool(name, args):
         started = call('reload', keep_position=keep, structures=structures, auto_continue=policy)
         if not started.get('ok'):
             return started, []
-        result = wait_ready(started.get('previous_generation', 0), need_restore=keep, timeout_s=wait_s)
+        result = wait_ready(started.get('previous_generation', 0), need_restore=keep, timeout_s=wait_s, pid=started.get('pid'))
         result['reload_requested'] = started
         if before and result.get('ready'):
             status = call('status')
